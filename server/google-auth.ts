@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { GoogleDocsSettings } from "../shared/settings";
+import { createCodedError } from "../shared/errors";
 import { httpRequest } from "./http-client";
 import {
   GOOGLE_OAUTH_SCOPES,
@@ -133,7 +134,7 @@ function extractOAuthClient(raw: OAuthClientJson): {
       ? section.redirect_uris[0]
       : "http://localhost";
   if (!clientId || !clientSecret) {
-    throw new Error("Invalid OAuth client JSON: missing client_id or client_secret.");
+    throw createCodedError("ERR_OAUTH_CLIENT_INVALID");
   }
   return { clientId, clientSecret, redirectUri };
 }
@@ -161,7 +162,9 @@ export class GoogleAuthManager {
         const paths = this.resolvePaths();
         const raw = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
         if (!raw) {
-          throw new Error(`OAuth client JSON not found at ${paths.oauthClientPath}`);
+          throw createCodedError("ERR_OAUTH_CLIENT_NOT_FOUND", {
+            path: paths.oauthClientPath,
+          });
         }
         const { clientId, clientSecret } = extractOAuthClient(raw);
         return { clientId, clientSecret };
@@ -238,7 +241,7 @@ export class GoogleAuthManager {
     identity: string;
   }> {
     if (!sa.client_email || !sa.private_key) {
-      throw new Error("Invalid Service Account JSON: missing client_email or private_key.");
+      throw createCodedError("ERR_SA_INVALID");
     }
     const iat = Math.floor(now / 1000);
     const tokenUri = sa.token_uri || TOKEN_URL;
@@ -287,7 +290,7 @@ export class GoogleAuthManager {
   }> {
     await this.loadSignedOutMarker();
     if (this.signedOut) {
-      throw new Error("Google account is signed out. Please sign in again.");
+      throw createCodedError("ERR_SIGNED_OUT");
     }
     const paths = this.resolvePaths();
     const fingerprint = `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}`;
@@ -337,7 +340,7 @@ export class GoogleAuthManager {
             await fs.rm(paths.oauthTokenPath, { force: true });
           } catch {}
           this.invalidateCache();
-          throw new Error("Google OAuth 登录已过期或被撤销，请重新点击登录。");
+          throw createCodedError("ERR_OAUTH_EXPIRED");
         }
         throw error;
       }
@@ -375,9 +378,7 @@ export class GoogleAuthManager {
       return this.authenticateServiceAccount(sa, fingerprint, now);
     }
 
-    throw new Error(
-      `No Google credentials found. Sign in with Google OAuth 2.0 or paste your Service Account JSON in Settings → Google Docs.`,
-    );
+    throw createCodedError("ERR_NO_CREDENTIALS");
   }
 
   async getStatus(forceRefresh = false) {
@@ -448,13 +449,13 @@ export class GoogleAuthManager {
     try {
       parsed = JSON.parse(jsonText) as Record<string, unknown>;
     } catch {
-      throw new Error("Invalid JSON format. Please paste the complete JSON downloaded from Google Cloud Console.");
+      throw createCodedError("ERR_INVALID_JSON");
     }
 
     const paths = this.resolvePaths();
     if (kind === "service_account") {
       if (parsed.type !== "service_account" || typeof parsed.private_key !== "string" || typeof parsed.client_email !== "string") {
-        throw new Error('Not a valid Google Service Account JSON (requires "type": "service_account", "client_email", and "private_key").');
+        throw createCodedError("ERR_SA_INVALID");
       }
       await writeSecretJsonFile(paths.serviceAccountPath, parsed);
       await this.persistSignedOut(false);
@@ -500,7 +501,7 @@ export class GoogleAuthManager {
       expires_in?: number;
     };
     if (!tokenResp.access_token) {
-      throw new Error("Google token response did not include an access token.");
+      throw createCodedError("ERR_OAUTH_TOKEN_MISSING");
     }
 
     let email: string | undefined;
@@ -579,9 +580,9 @@ export class GoogleAuthManager {
     const paths = this.resolvePaths();
     const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
     if (!(sa && sa.type === "service_account" && sa.private_key && sa.client_email)) {
-      throw new Error(
-        `Service Account JSON not found or invalid at ${paths.serviceAccountPath}.`,
-      );
+      throw createCodedError("ERR_SA_NOT_FOUND", {
+        path: paths.serviceAccountPath,
+      });
     }
     const fingerprint = `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}`;
     return this.authenticateServiceAccount(sa, fingerprint, Date.now());

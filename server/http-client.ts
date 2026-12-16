@@ -13,6 +13,8 @@ export interface HttpRequestOptions {
   headers?: Record<string, string>;
   body?: string | Buffer;
   timeoutMs?: number;
+  /** When false, HTTP >= 400 responses are returned instead of thrown. Defaults to true. */
+  throwOnHttpError?: boolean;
 }
 
 export interface HttpResponse {
@@ -210,7 +212,7 @@ export async function httpRequest(urlStr: string, options: HttpRequestOptions = 
       currentUrl = new URL(location, currentUrl).toString();
       continue;
     }
-    if (resp.status >= 400) {
+    if (resp.status >= 400 && options.throwOnHttpError !== false) {
       const text = resp.body.toString("utf8");
       let detail = text.slice(0, 600);
       try {

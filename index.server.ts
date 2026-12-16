@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createGoogleDocsAgentTools } from "./server/agent-tools";
 import { GoogleDocsApi } from "./server/google-api";
 import { GoogleAuthManager } from "./server/google-auth";
+import { runHealthCheck } from "./server/health-check";
 import {
   addSlideRpc,
   authStatusRpc,
@@ -10,11 +11,13 @@ import {
   createFolderRpc,
   driveAboutRpc,
   fileActionRpc,
+  healthCheckRpc,
   listFilesRpc,
   oauthLoopbackCancelRpc,
   oauthLoopbackCompleteRpc,
   oauthLoopbackStartRpc,
   oauthLoopbackStatusRpc,
+  previewFileRpc,
   readDocRpc,
   resumeServiceAccountRpc,
   saveCredentialsRpc,
@@ -59,7 +62,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(signOutRpc, async () => {
     await auth.signOut();
-    return { ok: true, message: "已退出 Google 账号" };
+    return { ok: true, message: "Signed out of Google account" };
   });
   server.handle(resumeServiceAccountRpc, async () => {
     const resumed = await auth.resumeServiceAccount();
@@ -67,12 +70,13 @@ export default function contribute(server: PluginServerContext) {
       ok: true,
       authenticated: true,
       identity: resumed.identity,
-      message: `Service Account 已验证 (${resumed.identity})`,
+      message: `Service Account verified (${resumed.identity})`,
     };
   });
 
   server.handle(listFilesRpc, (input) => api.listFiles(input));
   server.handle(readDocRpc, ({ documentId }) => api.readDocument(documentId));
+  server.handle(previewFileRpc, ({ documentId }) => api.previewFile(documentId));
   server.handle(saveDocRpc, (input) => api.saveDocument(input));
   server.handle(saveSheetRpc, (input) => api.saveSheet(input));
   server.handle(createDocRpc, (input) =>
@@ -89,6 +93,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(fileActionRpc, (input) => api.fileAction(input));
   server.handle(saveSlideRpc, (input) => api.saveSlide(input));
   server.handle(addSlideRpc, (input) => api.addSlide(input));
+  server.handle(healthCheckRpc, () => runHealthCheck(auth));
 
   const agentTools = createGoogleDocsAgentTools(api);
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }) => {

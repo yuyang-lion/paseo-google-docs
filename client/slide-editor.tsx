@@ -36,6 +36,7 @@ export function SlideEditor({
   slidesApiHint,
   onSaveSlide,
   onAddSlide,
+  onDirtyChange,
 }: {
   theme: PluginSurfaceProps["theme"];
   layout?: PluginSurfaceProps["layout"];
@@ -44,6 +45,7 @@ export function SlideEditor({
   slidesApiHint?: string | null;
   onSaveSlide(input: { slideId: string; title: string; body: string }): Promise<unknown>;
   onAddSlide(input: { title?: string; body?: string }): Promise<unknown>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const settingsState = useSettings(pluginSettings);
@@ -64,6 +66,13 @@ export function SlideEditor({
   const [notesOpen, setNotesOpen] = useState(false);
   const pendingSelectLastRef = useRef(false);
   const prevSlideCountRef = useRef(slides.length);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const anyDirty = Object.values(dirtyMap).some(Boolean);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(anyDirty);
+  }, [anyDirty]);
 
   useEffect(() => {
     setLocalSlides((prev) =>

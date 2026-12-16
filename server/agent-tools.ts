@@ -12,7 +12,7 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       query: z.string().optional().describe("Optional keyword matching file name or text content."),
       folderId: z.string().optional().describe("Optional Google Drive folder ID to filter by."),
       fileKind: z
-        .enum(["all", "doc", "sheet", "slide", "markdown"])
+        .enum(["all", "doc", "sheet", "slide", "markdown", "pdf", "image", "office", "other"])
         .optional()
         .describe("Optional file type filter (default: all)."),
     }),
@@ -56,10 +56,25 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       documentId: z.string().min(1).describe("Google Drive file ID or URL."),
       content: z.string().describe("Full replacement text/Markdown content."),
       title: z.string().optional().describe("Optional new file title."),
+      expectedRevisionId: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("Optional optimistic lock revision ID from a previous read/save."),
+      forceOverwriteRich: z
+        .boolean()
+        .optional()
+        .describe("Set true to explicitly overwrite documents containing images, tables, equations, or other rich elements."),
     }),
-    async execute({ documentId, content, title }) {
+    async execute({ documentId, content, title, expectedRevisionId, forceOverwriteRich }) {
       try {
-        const res = await api.saveDocument({ documentId, content, title });
+        const res = await api.saveDocument({
+          documentId,
+          content,
+          title,
+          expectedRevisionId,
+          forceOverwriteRich,
+        });
         return { text: JSON.stringify(res, null, 2), structuredContent: res };
       } catch (error) {
         return { isError: true, text: error instanceof Error ? error.message : String(error) };

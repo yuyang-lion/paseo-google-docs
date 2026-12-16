@@ -1,6 +1,6 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SheetTab } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
@@ -57,6 +57,7 @@ export function GoogleSheetEditor({
   sheetsApiHint,
   saving,
   onSave,
+  onDirtyChange,
 }: {
   theme: PluginSurfaceProps["theme"];
   tabs: SheetTab[];
@@ -64,6 +65,7 @@ export function GoogleSheetEditor({
   sheetsApiHint?: string | null;
   saving: boolean;
   onSave: (sheetTitle: string, rows: string[][]) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const settingsState = useSettings(pluginSettings);
@@ -78,6 +80,12 @@ export function GoogleSheetEditor({
   const [baselineKey, setBaselineKey] = useState<string>(() => JSON.stringify(activeTab.rows));
   const [dirty, setDirty] = useState(false);
   const [selectedCell, setSelectedCell] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
 
   useEffect(() => {
     const nextKey = `${activeTab.title}::${JSON.stringify(activeTab.rows)}`;

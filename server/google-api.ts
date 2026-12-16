@@ -1,4 +1,14 @@
-import type { CreatableFileKind, DocComment, DriveFile, DriveSection, FileKind, SheetTab, SlidePage } from "../shared/rpc";
+import type {
+  CreatableFileKind,
+  DocComment,
+  DriveFile,
+  DriveSection,
+  FileKind,
+  PreviewKind,
+  SheetTab,
+  SlidePage,
+} from "../shared/rpc";
+import { createCodedError, parseCodedError } from "../shared/errors";
 import type { GoogleAuthManager } from "./google-auth";
 import { httpRequest } from "./http-client";
 import {
@@ -17,7 +27,13 @@ import {
   type BuiltDriveListQuery,
   type RawDriveFile,
 } from "./drive-utils";
-import { extractMarkdownFallback, extractPlainText, type RawGoogleDoc } from "./docs-parser";
+import {
+  extractMarkdownFallback,
+  extractPlainText,
+  inspectDocRichContent,
+  type RawGoogleDoc,
+} from "./docs-parser";
+import { buildMarkdownToDocsRequests } from "./docs-markdown";
 import {
   createSlideTextBoxRequest,
   extractSlidesEnableUrl,
@@ -45,10 +61,53 @@ export type {
   BuiltDriveListQuery,
   RawDriveFile,
 } from "./drive-utils";
-export { extractPlainText, extractMarkdownFallback } from "./docs-parser";
+export { extractPlainText, extractMarkdownFallback, inspectDocRichContent } from "./docs-parser";
+export { buildMarkdownToDocsRequests } from "./docs-markdown";
 export type { RawGoogleDoc } from "./docs-parser";
 export { parsePresentationSlides } from "./slides-parser";
 export type { RawPresentation } from "./slides-parser";
+
+export const PREVIEW_IMAGE_PDF_MAX_BYTES = 10 * 1024 * 1024;
+export const PREVIEW_TEXT_MAX_BYTES = 512 * 1024;
+
+export function isReadableTextMime(mimeType: string): boolean {
+  const mime = (mimeType ?? "").toLowerCase().split(";")[0]!.trim();
+  if (!mime) return false;
+  if (mime.startsWith("text/")) return true;
+  return (
+    mime === "application/json" ||
+    mime === "application/xml" ||
+    mime === "application/javascript" ||
+    mime === "application/x-javascript" ||
+    mime === "application/x-yaml" ||
+    mime === "application/yaml" ||
+    mime === "application/csv" ||
+    mime === "application/sql" ||
+    mime === "application/x-sh"
+  );
+}
+
+function guessMimeFromName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".bmp")) return "image/bmp";
+  if (lower.endsWith(".avif")) return "image/avif";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".xml")) return "application/xml";
+  if (lower.endsWith(".csv")) return "text/csv";
+  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
+  if (lower.endsWith(".txt")) return "text/plain";
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+  if (lower.endsWith(".css")) return "text/css";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+  if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".py") || lower.endsWith(".go") || lower.endsWith(".rs") || lower.endsWith(".java") || lower.endsWith(".c") || lower.endsWith(".cpp") || lower.endsWith(".h") || lower.endsWith(".rb") || lower.endsWith(".php") || lower.endsWith(".sh") || lower.endsWith(".yml") || lower.endsWith(".yaml")) return "text/plain";
+  return "";
+}
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
@@ -98,7 +157,7 @@ function parseCsvRows(csvText: string): string[][] {
 
 function rowsToMarkdownTable(rows: string[][]): string {
   const nonEmpty = rows.filter((r) => r.some((c) => c.trim().length > 0));
-  if (nonEmpty.length === 0) return "（空白表格）";
+  if (nonEmpty.length === 0) return "";
 
   const colCount = Math.max(...nonEmpty.map((r) => r.length), 1);
   const escapeCell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ").trim();
@@ -143,7 +202,16 @@ export class GoogleDocsApi {
   async listFiles(input: {
     query?: string;
     folderId?: string;
-    fileKind?: "all" | "doc" | "sheet" | "slide" | "markdown";
+    fileKind?:
+      | "all"
+      | "doc"
+      | "sheet"
+      | "slide"
+      | "markdown"
+      | "pdf"
+      | "image"
+      | "office"
+      | "other";
     section?: DriveSection;
     pageSize?: number;
   }) {
@@ -230,7 +298,13 @@ export class GoogleDocsApi {
     const meta = await this.getFileMetadata(documentId);
     const mimeType = meta.mimeType ?? DOC_MIME;
     const rawKind = classifyFileKind(mimeType, meta.name ?? "");
-    const fileKind: CreatableFileKind = rawKind === "folder" ? "doc" : rawKind;
+    const fileKind: CreatableFileKind =
+      rawKind === "doc" ||
+      rawKind === "sheet" ||
+      rawKind === "slide" ||
+      rawKind === "markdown"
+        ? rawKind
+        : "doc";
     const urls = buildUrls(documentId, fileKind, meta.webViewLink);
 
     if (fileKind === "markdown") {
@@ -245,7 +319,7 @@ export class GoogleDocsApi {
         title: meta.name ?? "Untitled.md",
         fileKind,
         mimeType,
-        revisionId: meta.modifiedTime ?? null,
+        revisionId: meta.headRevisionId ?? meta.modifiedTime ?? null,
         webViewLink: urls.webViewLink,
         embedUrl: urls.embedUrl,
         embedMinimalUrl: urls.embedMinimalUrl,
@@ -407,7 +481,7 @@ export class GoogleDocsApi {
           embedUrl: urls.embedUrl,
           embedMinimalUrl: urls.embedMinimalUrl,
           plainText: slideText,
-          markdown: slideText || "（空白幻灯片）",
+          markdown: slideText || "",
           editableInline: false,
           charCount: slideText.length,
           slidesApiEnabled: false,
@@ -449,22 +523,50 @@ export class GoogleDocsApi {
       markdown: markdown || plainText,
       editableInline: true,
       charCount: plainText.length,
+      richSummary: inspectDocRichContent(doc),
     };
   }
 
-  async saveDocument(input: { documentId: string; content: string; title?: string }) {
+  async saveDocument(input: {
+    documentId: string;
+    content: string;
+    title?: string;
+    expectedRevisionId?: string | null;
+    forceOverwriteRich?: boolean;
+    writeMode?: "markdown" | "plain";
+  }) {
     const headers = await this.authHeaders();
     const documentId = extractDocumentId(input.documentId);
     const meta = await this.getFileMetadata(documentId);
     const rawKind = classifyFileKind(meta.mimeType ?? DOC_MIME, meta.name ?? "");
-    const fileKind: CreatableFileKind = rawKind === "folder" ? "doc" : rawKind;
+    const fileKind: CreatableFileKind =
+      rawKind === "doc" ||
+      rawKind === "sheet" ||
+      rawKind === "slide" ||
+      rawKind === "markdown"
+        ? rawKind
+        : "doc";
+    const expectedRevisionId =
+      typeof input.expectedRevisionId === "string" && input.expectedRevisionId.length > 0
+        ? input.expectedRevisionId
+        : null;
 
     if (fileKind === "markdown") {
+      if (expectedRevisionId) {
+        const currentRevision = meta.headRevisionId ?? meta.modifiedTime ?? null;
+        if (expectedRevisionId !== currentRevision) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+            actual: currentRevision ?? "",
+          });
+        }
+      }
       const uploadParams = new URLSearchParams({
         uploadType: "media",
         supportsAllDrives: "true",
+        fields: "id,name,headRevisionId,modifiedTime",
       });
-      await httpRequest(
+      const uploadResp = await httpRequest(
         `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(documentId)}?${uploadParams.toString()}`,
         {
           method: "PATCH",
@@ -472,6 +574,19 @@ export class GoogleDocsApi {
           body: input.content,
         },
       );
+      let uploadedMeta: { headRevisionId?: string; modifiedTime?: string } = {};
+      try {
+        uploadedMeta = JSON.parse(uploadResp.body.toString("utf8")) as {
+          headRevisionId?: string;
+          modifiedTime?: string;
+        };
+      } catch {
+        uploadedMeta = {};
+      }
+      let revisionId =
+        uploadedMeta.headRevisionId ??
+        uploadedMeta.modifiedTime ??
+        new Date().toISOString();
 
       let finalTitle = meta.name ?? "Untitled.md";
       const trimmedTitle = (input.title ?? "").trim();
@@ -480,8 +595,11 @@ export class GoogleDocsApi {
           trimmedTitle.toLowerCase().endsWith(".md") || trimmedTitle.toLowerCase().endsWith(".markdown")
             ? trimmedTitle
             : `${trimmedTitle}.md`;
-        const renameParams = new URLSearchParams({ supportsAllDrives: "true" });
-        await httpRequest(
+        const renameParams = new URLSearchParams({
+          supportsAllDrives: "true",
+          fields: "id,name,headRevisionId,modifiedTime",
+        });
+        const renameResp = await httpRequest(
           `${DRIVE_API}/files/${encodeURIComponent(documentId)}?${renameParams.toString()}`,
           {
             method: "PATCH",
@@ -489,6 +607,16 @@ export class GoogleDocsApi {
             body: JSON.stringify({ name: normalizedTitle }),
           },
         );
+        try {
+          const renamedMeta = JSON.parse(renameResp.body.toString("utf8")) as {
+            headRevisionId?: string;
+            modifiedTime?: string;
+          };
+          revisionId =
+            renamedMeta.headRevisionId ?? renamedMeta.modifiedTime ?? revisionId;
+        } catch {
+          // Keep the upload revision when rename metadata cannot be parsed.
+        }
         finalTitle = normalizedTitle;
       }
 
@@ -496,53 +624,101 @@ export class GoogleDocsApi {
         documentId,
         title: finalTitle,
         fileKind: "markdown" as const,
-        revisionId: new Date().toISOString(),
+        revisionId,
         charCount: input.content.length,
         savedAt: new Date().toISOString(),
       };
     }
 
     if (fileKind !== "doc") {
-      throw new Error(
-        `Inline plain-text save is supported for Google Docs and Markdown (.md) files. For ${fileKind}, edit directly in the embedded Google native page.`,
-      );
+      throw createCodedError("ERR_INLINE_SAVE_UNSUPPORTED", { kind: fileKind });
     }
 
     const docResp = await httpRequest(`${DOCS_API}/documents/${encodeURIComponent(documentId)}`, {
       headers,
     });
     const doc = JSON.parse(docResp.body.toString("utf8")) as RawGoogleDoc;
+
+    const richSummary = inspectDocRichContent(doc);
+    if (richSummary.hasRichElements && !input.forceOverwriteRich) {
+      throw createCodedError("ERR_DOC_RICH_CONTENT_GUARD", {
+        images: richSummary.imageCount,
+        tables: richSummary.tableCount,
+        equations: richSummary.equationCount,
+        other: richSummary.otherRichCount,
+      });
+    }
+
+    if (expectedRevisionId && doc.revisionId !== expectedRevisionId) {
+      throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+        expected: expectedRevisionId,
+        actual: doc.revisionId ?? "",
+      });
+    }
+
     const currentTitle = doc.title ?? meta.name ?? "Untitled document";
     const elements = doc.body?.content ?? [];
     const endIndex = elements.length > 0 ? (elements[elements.length - 1]?.endIndex ?? 1) : 1;
 
-    const requests: Array<Record<string, unknown>> = [];
-    if (endIndex > 2) {
-      requests.push({
-        deleteContentRange: {
-          range: { startIndex: 1, endIndex: endIndex - 1 },
-        },
-      });
-    }
-    if (input.content.length > 0) {
-      requests.push({
-        insertText: {
-          location: { index: 1 },
-          text: input.content,
-        },
-      });
+    let requests: Array<Record<string, unknown>>;
+    if (input.writeMode === "plain") {
+      requests = [];
+      if (endIndex > 2) {
+        requests.push({
+          deleteContentRange: {
+            range: { startIndex: 1, endIndex: endIndex - 1 },
+          },
+        });
+      }
+      if (input.content.length > 0) {
+        requests.push({
+          insertText: {
+            location: { index: 1 },
+            text: input.content,
+          },
+        });
+      }
+    } else {
+      requests = buildMarkdownToDocsRequests(input.content, endIndex);
     }
 
     let revisionId = doc.revisionId ?? null;
     if (requests.length > 0) {
-      const updResp = await httpRequest(
-        `${DOCS_API}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
-        {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ requests }),
-        },
-      );
+      let updResp;
+      try {
+        updResp = await httpRequest(
+          `${DOCS_API}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json; charset=utf-8" },
+            body: JSON.stringify({
+              requests,
+              ...(expectedRevisionId
+                ? { writeControl: { requiredRevisionId: expectedRevisionId } }
+                : {}),
+            }),
+          },
+        );
+      } catch (error) {
+        const coded = parseCodedError(error);
+        if (coded?.code === "ERR_DOC_REVISION_CONFLICT") throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (expectedRevisionId && /requiredRevisionId/i.test(message)) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+          });
+        }
+        if (
+          expectedRevisionId &&
+          /Google API HTTP (400|412)/i.test(message) &&
+          /revision/i.test(message)
+        ) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+          });
+        }
+        throw error;
+      }
       const upd = JSON.parse(updResp.body.toString("utf8")) as {
         writeControl?: { requiredRevisionId?: string };
       };
@@ -752,23 +928,17 @@ export class GoogleDocsApi {
     };
 
     if (fileKind === "doc" && initialContent) {
-      await httpRequest(
-        `${DOCS_API}/documents/${encodeURIComponent(created.id)}:batchUpdate`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            requests: [
-              {
-                insertText: {
-                  location: { index: 1 },
-                  text: initialContent,
-                },
-              },
-            ],
-          }),
-        },
-      );
+      const contentRequests = buildMarkdownToDocsRequests(initialContent, 1);
+      if (contentRequests.length > 0) {
+        await httpRequest(
+          `${DOCS_API}/documents/${encodeURIComponent(created.id)}:batchUpdate`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ requests: contentRequests }),
+          },
+        );
+      }
     }
 
     const urls = buildUrls(created.id, fileKind, created.webViewLink);
@@ -830,7 +1000,7 @@ export class GoogleDocsApi {
   private async createFolderInner(input: { name: string; parentId?: string }): Promise<DriveFile> {
     const name = input.name.trim();
     if (!name) {
-      throw new Error("Folder name is required.");
+      throw createCodedError("ERR_FOLDER_NAME_REQUIRED");
     }
     const headers = await this.authHeaders({
       "Content-Type": "application/json; charset=utf-8",
@@ -862,13 +1032,13 @@ export class GoogleDocsApi {
   }): Promise<DriveFile> {
     const fileId = input.fileId.trim();
     if (!fileId) {
-      throw new Error("fileId is required.");
+      throw createCodedError("ERR_FILE_ID_REQUIRED");
     }
     const patch: Record<string, unknown> = {};
     if (input.action === "rename") {
       const name = (input.name ?? "").trim();
       if (!name) {
-        throw new Error("New file name is required for rename.");
+        throw createCodedError("ERR_RENAME_NAME_REQUIRED");
       }
       patch.name = name;
     } else if (input.action === "star") {
@@ -916,7 +1086,7 @@ export class GoogleDocsApi {
     const presentation = JSON.parse(rawResp.body.toString("utf8")) as RawPresentation;
     const slide = (presentation.slides ?? []).find((item) => item.objectId === input.slideId);
     if (!slide) {
-      throw new Error("找不到对应的幻灯片页面，可能已被删除或链接已更新。");
+      throw createCodedError("ERR_SLIDE_NOT_FOUND");
     }
     const parsedSlide = parsePresentationSlides(presentation).find(
       (item) => item.slideId === input.slideId,
@@ -1069,6 +1239,89 @@ export class GoogleDocsApi {
       // Best-effort page count; slide creation already succeeded.
     }
     return { documentId, slideId, pageCount };
+  }
+
+  async previewFile(rawDocId: string) {
+    const headers = await this.authHeaders();
+    const documentId = extractDocumentId(rawDocId);
+    const meta = await this.getFileMetadata(documentId);
+    const guessedMime = guessMimeFromName(meta.name ?? "");
+    const mimeType = (meta.mimeType && meta.mimeType !== "application/octet-stream"
+      ? meta.mimeType
+      : guessedMime) || meta.mimeType || "";
+    const fileKind = classifyFileKind(mimeType, meta.name ?? "");
+    const urls = buildUrls(documentId, fileKind, meta.webViewLink);
+    const parsedSize =
+      meta.size === undefined || meta.size === null || meta.size === ""
+        ? Number.NaN
+        : Number(meta.size);
+    let size = Number.isFinite(parsedSize) ? parsedSize : null;
+    const title = meta.name ?? "Untitled";
+    const base = {
+      documentId,
+      title,
+      fileKind,
+      mimeType,
+      size,
+      modifiedTime: meta.modifiedTime ?? null,
+      webViewLink: urls.webViewLink,
+    };
+
+    const downloadBuffer = async () => {
+      const params = new URLSearchParams({ alt: "media", supportsAllDrives: "true" });
+      const resp = await httpRequest(
+        `${DRIVE_API}/files/${encodeURIComponent(documentId)}?${params.toString()}`,
+        { headers },
+      );
+      return resp.body;
+    };
+
+    let previewKind: PreviewKind = "unsupported";
+    let dataUrl: string | null = null;
+    let textContent: string | null = null;
+    let tooLarge = false;
+
+    if (fileKind === "image" || fileKind === "pdf") {
+      previewKind = fileKind;
+      if (size !== null && size > PREVIEW_IMAGE_PDF_MAX_BYTES) {
+        tooLarge = true;
+      } else {
+        const buffer = await downloadBuffer();
+        if (buffer.length > PREVIEW_IMAGE_PDF_MAX_BYTES) {
+          tooLarge = true;
+          size = buffer.length;
+        } else {
+          const effectiveMime =
+            fileKind === "pdf" ? "application/pdf" : mimeType || "image/png";
+          dataUrl = `data:${effectiveMime};base64,${buffer.toString("base64")}`;
+        }
+      }
+    } else if (
+      fileKind !== "office" &&
+      (fileKind === "markdown" || isReadableTextMime(mimeType))
+    ) {
+      previewKind = "text";
+      if (size !== null && size > PREVIEW_TEXT_MAX_BYTES) {
+        tooLarge = true;
+      } else {
+        const buffer = await downloadBuffer();
+        if (buffer.length > PREVIEW_TEXT_MAX_BYTES) {
+          tooLarge = true;
+          size = buffer.length;
+        } else {
+          textContent = buffer.toString("utf8");
+        }
+      }
+    }
+
+    return {
+      ...base,
+      size,
+      previewKind,
+      dataUrl,
+      textContent,
+      tooLarge,
+    };
   }
 
   async listComments(rawDocId: string): Promise<{ documentId: string; comments: DocComment[] }> {

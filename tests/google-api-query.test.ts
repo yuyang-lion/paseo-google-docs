@@ -3,11 +3,13 @@ import {
   DRIVE_FILE_FIELDS,
   SERVICE_ACCOUNT_QUOTA_MESSAGE,
   buildDriveListQuery,
+  classifyFileKind,
   escapeDriveQueryValue,
   friendlyDriveCreateError,
   normalizeDriveFile,
   parsePresentationSlides,
 } from "../server/google-api";
+import { hasErrorCode, parseCodedError } from "../shared/errors";
 
 describe("google-api Drive query builder", () => {
   it("builds queries for all five sections", () => {
@@ -119,25 +121,90 @@ describe("normalizeDriveFile fields", () => {
 });
 
 describe("friendlyDriveCreateError", () => {
-  it("translates Google service account quota 403 errors into friendly Chinese guidance", () => {
+  it("translates Google service account quota 403 errors into a coded quota error", () => {
     const first = friendlyDriveCreateError(
       new Error("Google API HTTP 403: Service Accounts do not have storage quota."),
     );
     expect(first.message).toBe(SERVICE_ACCOUNT_QUOTA_MESSAGE);
     expect(first.message).toContain("Service Account");
     expect(first.message).toContain("OAuth 2.0");
-    expect(first.message).toContain("新建文件");
+    expect(hasErrorCode(first, "ERR_SA_STORAGE_QUOTA")).toBe(true);
+    expect(parseCodedError(first)?.code).toBe("ERR_SA_STORAGE_QUOTA");
 
     const second = friendlyDriveCreateError(
       new Error('Google API HTTP 403: {"error":{"errors":[{"reason":"storageQuotaExceeded"}]}}'),
     );
     expect(second.message).toBe(SERVICE_ACCOUNT_QUOTA_MESSAGE);
+    expect(hasErrorCode(second, "ERR_SA_STORAGE_QUOTA")).toBe(true);
   });
 
   it("keeps unrelated errors unchanged", () => {
     const original = new Error("Google API HTTP 500: backend error");
     expect(friendlyDriveCreateError(original)).toBe(original);
     expect(friendlyDriveCreateError("plain failure").message).toBe("plain failure");
+  });
+});
+
+describe("drive file classification and expanded queries", () => {
+  it("classifies folder, native Google, markdown, pdf, image, office and other", () => {
+    expect(classifyFileKind("application/vnd.google-apps.folder", "x")).toBe("folder");
+    expect(classifyFileKind("application/vnd.google-apps.document", "x")).toBe("doc");
+    expect(classifyFileKind("application/vnd.google-apps.spreadsheet", "x")).toBe("sheet");
+    expect(classifyFileKind("application/vnd.google-apps.presentation", "x")).toBe("slide");
+    expect(classifyFileKind("text/markdown", "x")).toBe("markdown");
+    expect(classifyFileKind("application/pdf", "x")).toBe("pdf");
+    expect(classifyFileKind("application/octet-stream", "Report.PDF")).toBe("pdf");
+    expect(classifyFileKind("image/png", "x")).toBe("image");
+    expect(classifyFileKind("application/octet-stream", "photo.webp")).toBe("image");
+    expect(
+      classifyFileKind(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "brief",
+      ),
+    ).toBe("office");
+    expect(classifyFileKind("application/octet-stream", "slides.pptx")).toBe("office");
+    expect(classifyFileKind("application/zip", "archive.bin")).toBe("other");
+  });
+
+  it("includes headRevisionId in DRIVE_FILE_FIELDS", () => {
+    expect(DRIVE_FILE_FIELDS).toContain("headRevisionId");
+  });
+
+  it("does not restrict fileKind=all to Google native/markdown whitelist", () => {
+    const all = buildDriveListQuery({ section: "my-drive", fileKind: "all" });
+    expect(all.q).toContain("trashed = false");
+    expect(all.q).toContain("'root' in parents");
+    expect(all.q).not.toContain("application/vnd.google-apps.document");
+    expect(all.q).not.toContain("mimeType =");
+  });
+
+  it("builds pdf, image and office Drive query clauses", () => {
+    const pdf = buildDriveListQuery({ fileKind: "pdf" });
+    expect(pdf.q).toContain("application/pdf");
+    expect(pdf.q).toContain(".pdf");
+    const image = buildDriveListQuery({ fileKind: "image" });
+    expect(image.q).toContain("image/");
+    expect(image.q).toContain(".png");
+    const office = buildDriveListQuery({ fileKind: "office" });
+    expect(office.q).toContain("officedocument");
+    expect(office.q).toContain(".docx");
+    expect(office.q).toContain(".xlsx");
+    expect(office.q).toContain(".pptx");
+  });
+
+  it("normalizes PDF and image metadata with generic Drive preview URLs", () => {
+    const pdf = normalizeDriveFile({
+      id: "pdf-1",
+      name: "Spec.pdf",
+      mimeType: "application/pdf",
+      size: "1048576",
+      modifiedTime: "2026-01-02T03:04:05.000Z",
+      webViewLink: "https://drive.google.com/file/d/pdf-1/view",
+    });
+    expect(pdf.fileKind).toBe("pdf");
+    expect(pdf.isFolder).toBe(false);
+    expect(pdf.size).toBe(1048576);
+    expect(pdf.webViewLink).toBe("https://drive.google.com/file/d/pdf-1/view");
   });
 });
 

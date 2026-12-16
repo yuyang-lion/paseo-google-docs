@@ -1,7 +1,17 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const fileKindSchema = z.enum(["folder", "doc", "sheet", "slide", "markdown"]);
+export const fileKindSchema = z.enum([
+  "folder",
+  "doc",
+  "sheet",
+  "slide",
+  "markdown",
+  "pdf",
+  "image",
+  "office",
+  "other",
+]);
 export type FileKind = z.infer<typeof fileKindSchema>;
 
 export const creatableKindSchema = z.enum(["doc", "sheet", "slide", "markdown"]);
@@ -46,6 +56,16 @@ export const slidePageSchema = z.object({
 });
 
 export type SlidePage = z.infer<typeof slidePageSchema>;
+
+export const docRichSummarySchema = z.object({
+  hasRichElements: z.boolean(),
+  imageCount: z.number().int(),
+  tableCount: z.number().int(),
+  equationCount: z.number().int(),
+  otherRichCount: z.number().int(),
+});
+
+export type DocRichSummary = z.infer<typeof docRichSummarySchema>;
 
 export const docCommentReplySchema = z.object({
   author: z.string(),
@@ -104,7 +124,9 @@ export const listFilesRpc = defineRpc({
   input: z.object({
     query: z.string().optional(),
     folderId: z.string().optional(),
-    fileKind: z.enum(["all", "doc", "sheet", "slide", "markdown"]).optional(),
+    fileKind: z
+      .enum(["all", "doc", "sheet", "slide", "markdown", "pdf", "image", "office", "other"])
+      .optional(),
     section: driveSectionSchema.optional(),
     pageSize: z.number().int().min(1).max(100).optional(),
   }),
@@ -138,6 +160,7 @@ export const readDocRpc = defineRpc({
     slidesApiEnabled: z.boolean().optional(),
     slidesApiHint: z.string().nullable().optional(),
     slides: z.array(slidePageSchema).optional(),
+    richSummary: docRichSummarySchema.optional(),
   }),
 });
 
@@ -147,6 +170,9 @@ export const saveDocRpc = defineRpc({
     documentId: z.string().min(1),
     content: z.string(),
     title: z.string().optional(),
+    expectedRevisionId: z.string().nullable().optional(),
+    forceOverwriteRich: z.boolean().optional(),
+    writeMode: z.enum(["markdown", "plain"]).optional(),
   }),
   output: z.object({
     documentId: z.string(),
@@ -326,5 +352,62 @@ export const addSlideRpc = defineRpc({
     documentId: z.string(),
     slideId: z.string(),
     pageCount: z.number().int(),
+  }),
+});
+
+export const previewKindSchema = z.enum(["image", "pdf", "text", "unsupported"]);
+export type PreviewKind = z.infer<typeof previewKindSchema>;
+
+export const previewFileRpc = defineRpc({
+  name: "gdocs.preview-file",
+  input: z.object({
+    documentId: z.string().min(1),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    fileKind: fileKindSchema,
+    mimeType: z.string(),
+    size: z.number().nullable(),
+    modifiedTime: z.string().nullable(),
+    webViewLink: z.string(),
+    previewKind: previewKindSchema,
+    dataUrl: z.string().nullable(),
+    textContent: z.string().nullable(),
+    tooLarge: z.boolean(),
+  }),
+});
+
+export const apiHealthStatusSchema = z.enum([
+  "ok",
+  "disabled",
+  "auth_error",
+  "network_error",
+  "skipped",
+]);
+export type ApiHealthStatus = z.infer<typeof apiHealthStatusSchema>;
+
+export const apiHealthServiceSchema = z.enum(["drive", "docs", "sheets", "slides"]);
+export type ApiHealthService = z.infer<typeof apiHealthServiceSchema>;
+
+export const apiHealthItemSchema = z.object({
+  service: apiHealthServiceSchema,
+  status: apiHealthStatusSchema,
+  latencyMs: z.number().int().nullable(),
+  enableUrl: z.string().nullable(),
+  errorCode: z.string().nullable(),
+  detail: z.string().nullable(),
+});
+export type ApiHealthItem = z.infer<typeof apiHealthItemSchema>;
+
+export const healthCheckRpc = defineRpc({
+  name: "gdocs.health-check",
+  input: z.object({}),
+  output: z.object({
+    checkedAt: z.string(),
+    authenticated: z.boolean(),
+    identity: z.string().nullable(),
+    activeMode: z.enum(["service_account", "oauth2", "unconfigured", "error"]),
+    services: z.array(apiHealthItemSchema),
   }),
 });

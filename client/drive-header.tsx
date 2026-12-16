@@ -28,6 +28,7 @@ export function DriveHeader({
   userMenuOpen,
   onToggleUserMenu,
   onOpenSettings,
+  onOpenHealthCheck,
   signOutPending,
   onSignOut,
 }: {
@@ -41,6 +42,7 @@ export function DriveHeader({
   userMenuOpen: boolean;
   onToggleUserMenu(): void;
   onOpenSettings?: () => void;
+  onOpenHealthCheck?: () => void;
   signOutPending: boolean;
   onSignOut(): void;
 }) {
@@ -225,6 +227,33 @@ export function DriveHeader({
             <GoogleNavIcon name="menu" size={17} color={g.textSecondary} />
             <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
               {t.browserSwitchSettings}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              if (onOpenHealthCheck) {
+                onOpenHealthCheck();
+              } else if (onOpenSettings) {
+                onOpenSettings();
+              } else {
+                onToggleUserMenu();
+                toast.show(t.browserOpenSettingsHint, { variant: "info" });
+              }
+            }}
+            style={{
+              height: 36,
+              borderRadius: 10,
+              paddingHorizontal: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <GoogleNavIcon name="refresh" size={17} color={g.textSecondary} />
+            <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+              {t.healthMenuEntry}
             </Text>
           </Pressable>
 

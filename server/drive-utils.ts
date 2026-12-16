@@ -1,16 +1,19 @@
 import type { DriveFile, DriveSection, FileKind } from "../shared/rpc";
+import { createCodedError } from "../shared/errors";
 
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 export const DOC_MIME = "application/vnd.google-apps.document";
 export const SHEET_MIME = "application/vnd.google-apps.spreadsheet";
 export const SLIDE_MIME = "application/vnd.google-apps.presentation";
 export const MARKDOWN_MIME = "text/markdown";
+export const PDF_MIME = "application/pdf";
 
 export interface RawDriveFile {
   id: string;
   name?: string;
   mimeType?: string;
   modifiedTime?: string;
+  headRevisionId?: string;
   webViewLink?: string;
   parents?: string[];
   owners?: Array<{ emailAddress?: string; displayName?: string }>;
@@ -20,7 +23,7 @@ export interface RawDriveFile {
 }
 
 export const DRIVE_FILE_FIELDS =
-  "id,name,mimeType,modifiedTime,webViewLink,parents,owners(displayName,emailAddress),size,starred,shared";
+  "id,name,mimeType,modifiedTime,headRevisionId,webViewLink,parents,owners(displayName,emailAddress),size,starred,shared";
 
 const DRIVE_FILES_FIELDS = `files(${DRIVE_FILE_FIELDS})`;
 
@@ -40,20 +43,48 @@ export function extractDocumentId(input: string): string {
   return trimmed;
 }
 
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"];
+const OFFICE_EXTENSIONS = [".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"];
+
+function hasExtension(lowerName: string, extensions: string[]): boolean {
+  return extensions.some((ext) => lowerName.endsWith(ext));
+}
+
+export function isOfficeMime(mimeType: string): boolean {
+  const mime = mimeType.toLowerCase();
+  return (
+    mime.startsWith("application/vnd.openxmlformats-officedocument.") ||
+    mime === "application/msword" ||
+    mime === "application/vnd.ms-excel" ||
+    mime === "application/vnd.ms-powerpoint"
+  );
+}
+
 export function classifyFileKind(mimeType: string, name: string): FileKind {
-  if (mimeType === FOLDER_MIME) return "folder";
-  if (mimeType === DOC_MIME) return "doc";
-  if (mimeType === SHEET_MIME) return "sheet";
-  if (mimeType === SLIDE_MIME) return "slide";
+  const mime = (mimeType ?? "").toLowerCase();
+  const lowerName = (name ?? "").toLowerCase();
+  if (mime === FOLDER_MIME) return "folder";
+  if (mime === DOC_MIME) return "doc";
+  if (mime === SHEET_MIME) return "sheet";
+  if (mime === SLIDE_MIME) return "slide";
   if (
-    mimeType === MARKDOWN_MIME ||
-    mimeType === "text/x-markdown" ||
-    name.toLowerCase().endsWith(".md") ||
-    name.toLowerCase().endsWith(".markdown")
+    mime === MARKDOWN_MIME ||
+    mime === "text/x-markdown" ||
+    lowerName.endsWith(".md") ||
+    lowerName.endsWith(".markdown")
   ) {
     return "markdown";
   }
-  return "doc";
+  if (mime === PDF_MIME || lowerName.endsWith(".pdf")) {
+    return "pdf";
+  }
+  if (mime.startsWith("image/") || hasExtension(lowerName, IMAGE_EXTENSIONS)) {
+    return "image";
+  }
+  if (isOfficeMime(mime) || hasExtension(lowerName, OFFICE_EXTENSIONS)) {
+    return "office";
+  }
+  return "other";
 }
 
 export function buildUrls(id: string, kind: FileKind, fallbackWebLink?: string) {
@@ -125,7 +156,17 @@ export interface BuildDriveListQueryInput {
   section?: DriveSection;
   folderId?: string;
   query?: string;
-  fileKind?: "all" | "doc" | "sheet" | "slide" | "markdown" | "folder";
+  fileKind?:
+    | "all"
+    | "doc"
+    | "sheet"
+    | "slide"
+    | "markdown"
+    | "pdf"
+    | "image"
+    | "office"
+    | "other"
+    | "folder";
   isServiceAccount?: boolean;
   pageSize?: number;
   omitRootParent?: boolean;
@@ -150,13 +191,17 @@ export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): Built
   const filterKind = input.fileKind ?? "all";
   const pageSize = Math.min(Math.max(input.pageSize ?? 80, 1), 100);
 
-  const typeClauseMap: Record<string, string> = {
+  const typeClauseMap: Record<string, string | undefined> = {
     folder: `mimeType = '${FOLDER_MIME}'`,
-    all: `(mimeType = '${FOLDER_MIME}' or mimeType = '${DOC_MIME}' or mimeType = '${SHEET_MIME}' or mimeType = '${SLIDE_MIME}' or mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
+    all: undefined,
     doc: `mimeType = '${DOC_MIME}'`,
     sheet: `mimeType = '${SHEET_MIME}'`,
     slide: `mimeType = '${SLIDE_MIME}'`,
     markdown: `(mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
+    pdf: `(mimeType = '${PDF_MIME}' or name contains '.pdf')`,
+    image: `(mimeType contains 'image/' or name contains '.png' or name contains '.jpg' or name contains '.jpeg' or name contains '.gif' or name contains '.webp' or name contains '.svg' or name contains '.bmp' or name contains '.avif')`,
+    office: `(mimeType contains 'officedocument' or mimeType = 'application/msword' or mimeType = 'application/vnd.ms-excel' or mimeType = 'application/vnd.ms-powerpoint' or name contains '.docx' or name contains '.doc' or name contains '.xlsx' or name contains '.xls' or name contains '.pptx' or name contains '.ppt')`,
+    other: `not mimeType contains 'vnd.google-apps' and not mimeType contains 'officedocument' and not mimeType = '${FOLDER_MIME}' and not mimeType = '${PDF_MIME}' and not mimeType contains 'image/' and not mimeType = '${MARKDOWN_MIME}' and not mimeType = 'text/x-markdown'`,
   };
 
   const clauses: string[] = [];
@@ -177,7 +222,10 @@ export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): Built
     }
   }
 
-  clauses.push(typeClauseMap[filterKind] ?? typeClauseMap.all!);
+  const typeClause = Object.prototype.hasOwnProperty.call(typeClauseMap, filterKind)
+    ? typeClauseMap[filterKind]
+    : typeClauseMap.all;
+  if (typeClause) clauses.push(typeClause);
   if (queryText) {
     const escaped = escapeDriveQueryValue(queryText);
     clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
@@ -192,8 +240,7 @@ export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): Built
   };
 }
 
-export const SERVICE_ACCOUNT_QUOTA_MESSAGE =
-  "当前为 Service Account（服务账号）模式，Google 不再为服务账号提供个人 Drive 新建配额（仅可编辑已有共享文档，或在 Google Workspace 共享云端硬盘中新建）。请点击右上角头像退出，切换为个人 Google 账号（OAuth 2.0）登录即可正常新建文件。";
+export const SERVICE_ACCOUNT_QUOTA_MESSAGE = createCodedError("ERR_SA_STORAGE_QUOTA").message;
 
 export function friendlyDriveCreateError(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -201,7 +248,7 @@ export function friendlyDriveCreateError(error: unknown): Error {
     /Service Accounts do not have storage quota/i.test(message) ||
     /storageQuotaExceeded/i.test(message)
   ) {
-    return new Error(SERVICE_ACCOUNT_QUOTA_MESSAGE);
+    return createCodedError("ERR_SA_STORAGE_QUOTA");
   }
   return error instanceof Error ? error : new Error(message);
 }

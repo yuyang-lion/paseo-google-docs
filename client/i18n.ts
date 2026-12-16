@@ -339,6 +339,127 @@ const en = {
   settingsViewModePreview: "Built-in reading preview",
   settingsViewModeEdit: "Built-in plain editor",
   settingsViewModeNative: "Google web embed (for browser/public docs)",
+
+  filterPdf: "PDF",
+  filterImage: "Images",
+  filterOffice: "Office",
+  fileKindOther: "File",
+
+  editorRichBannerTitle:
+    "Rich content detected: {images} images, {tables} tables, {equations} equations.",
+  editorRichBannerDesc:
+    "Saving as Markdown may replace rich elements that cannot be preserved.",
+  editorOpenInGoogleDocs: "Open in Google Docs",
+  editorRichConfirmTitle: "Overwrite rich content?",
+  editorRichConfirmDesc:
+    "This document contains images, tables, equations, or other rich elements. Saving Markdown will overwrite content that cannot be preserved. Continue?",
+  editorRichConfirmAction: "Overwrite anyway",
+  editorLeaveTitle: "Unsaved changes",
+  editorLeaveDesc: "You have unsaved changes. Save before leaving?",
+  editorLeaveSaveAndLeave: "Save and leave",
+  editorLeaveDiscardAndLeave: "Discard and leave",
+  editorLeaveContinue: "Continue editing",
+  editorLeaveSaveUnavailable:
+    "Please use the save button inside the Sheet/Slide editor before leaving.",
+  editorDraftDetected: "Unsaved local draft from {time} detected.",
+  editorDraftRestore: "Restore draft",
+  editorDraftIgnore: "Ignore",
+  editorConflictTitle: "Cloud version changed",
+  editorConflictDesc:
+    "This document was modified in Google Drive. Your local edits are still here; choose how to proceed.",
+  editorConflictReload: "Reload latest (discard local)",
+  editorConflictOverwrite: "Overwrite cloud (keep mine)",
+
+  previewLoading: "Loading file preview...",
+  previewLoadErrorTitle: "Unable to preview this file",
+  previewLoadErrorFallback: "Check your network connection or access permissions.",
+  previewOpenInDrive: "Open in Google Drive",
+  previewTooLargeTitle: "File too large to preview",
+  previewTooLargeDesc:
+    "This file exceeds the inline preview size limit. Open it in Google Drive instead.",
+  previewUnsupportedTitle: "Inline preview not available",
+  previewUnsupportedDesc:
+    "This file type cannot be previewed inline. Open it in Google Drive to view or edit it.",
+  previewPdfFallback:
+    "Embedded PDF preview is unavailable on this platform. Open the file in Google Drive.",
+  previewPdfFrameTitle: "PDF preview",
+  previewFileInfoType: "File type",
+  previewFileInfoSize: "Size",
+  previewFileInfoModified: "Modified",
+  previewZoomOut: "Zoom out",
+  previewZoomIn: "Zoom in",
+  previewZoomFit: "Fit",
+  previewZoom100: "100%",
+
+  healthMenuEntry: "API health check",
+  settingsSectionHealth: "API Health Check",
+  settingsHealthDesc:
+    "Probe Drive, Docs, Sheets, and Slides APIs and check whether each API is enabled for your Google Cloud project.",
+  healthRun: "Run Health Check",
+  healthRunning: "Checking...",
+  healthStatusOk: "Enabled",
+  healthStatusDisabled: "Not enabled",
+  healthStatusError: "Error",
+  healthStatusSkipped: "Skipped",
+  healthEnableLink: "Enable in GCP ↗",
+  healthAuthRequired: "Sign in to run the API health check.",
+  healthResultIdentity: "Identity: {identity}",
+  healthCheckedAt: "Checked at {time}",
+  healthServiceDrive: "Google Drive API",
+  healthServiceDocs: "Google Docs API",
+  healthServiceSheets: "Google Sheets API",
+  healthServiceSlides: "Google Slides API",
+
+  errorUnknown: "Unknown error",
+  "errorCode_ERR_OAUTH_CLIENT_INVALID":
+    "Invalid OAuth client JSON: missing client_id or client_secret.",
+  "errorCode_ERR_OAUTH_CLIENT_NOT_FOUND": "OAuth client JSON not found at {path}.",
+  "errorCode_ERR_OAUTH_EXPIRED":
+    "Google OAuth login expired or was revoked. Please sign in again.",
+  "errorCode_ERR_OAUTH_TOKEN_MISSING":
+    "Google token response did not include an access token.",
+  "errorCode_ERR_OAUTH_CALLBACK_EMPTY":
+    "Paste the Google OAuth callback URL or authorization code.",
+  "errorCode_ERR_OAUTH_CALLBACK_INVALID_URL":
+    "Invalid callback URL. Paste the complete URL from the browser address bar.",
+  "errorCode_ERR_OAUTH_PROVIDER_ERROR": "Google authorization failed: {error}",
+  "errorCode_ERR_OAUTH_STATE_MISMATCH":
+    "OAuth state verification failed. Please start sign-in again.",
+  "errorCode_ERR_OAUTH_CODE_MISSING":
+    "The callback URL is missing the authorization code. Copy the complete address-bar URL.",
+  "errorCode_ERR_OAUTH_PORT_IN_USE":
+    "OAuth callback port {port} is already in use. Close the program using it or set the OAuth loopback port to 0 in settings.",
+  "errorCode_ERR_OAUTH_PORT_UNKNOWN":
+    "Unable to determine the OAuth loopback server port.",
+  "errorCode_ERR_OAUTH_SESSION_EXPIRED":
+    "The OAuth sign-in session does not exist or has expired. Please start sign-in again.",
+  "errorCode_ERR_OAUTH_SESSION_ENDED":
+    "The current OAuth sign-in session has already ended. Please start sign-in again.",
+  "errorCode_ERR_SA_INVALID":
+    'Invalid Service Account JSON (requires "type": "service_account", "client_email", and "private_key").',
+  "errorCode_ERR_SA_NOT_FOUND":
+    "Service Account JSON not found or invalid at {path}.",
+  "errorCode_ERR_SA_STORAGE_QUOTA":
+    "Service Accounts do not have personal Drive storage quota. Sign out and sign in with a personal Google account (OAuth 2.0), or create files in a shared Google Workspace drive.",
+  "errorCode_ERR_SIGNED_OUT": "Google account is signed out. Please sign in again.",
+  "errorCode_ERR_NO_CREDENTIALS":
+    "No Google credentials found. Sign in with Google OAuth 2.0 or paste your Service Account JSON in Settings → Google Docs.",
+  "errorCode_ERR_INVALID_JSON":
+    "Invalid JSON format. Please paste the complete JSON downloaded from Google Cloud Console.",
+  "errorCode_ERR_DOC_RICH_CONTENT_GUARD":
+    "This document contains rich content that Markdown overwrite cannot preserve ({images} images, {tables} tables, {equations} equations, {other} other elements). Confirm overwrite or edit in Google Docs.",
+  "errorCode_ERR_DOC_REVISION_CONFLICT":
+    "The document has changed in the cloud since it was loaded. Reload the latest version or overwrite the cloud copy.",
+  "errorCode_ERR_INLINE_SAVE_UNSUPPORTED":
+    "Inline save is only supported for Google Docs and Markdown (.md). For {kind}, edit in the embedded Google native page.",
+  "errorCode_ERR_SLIDE_NOT_FOUND":
+    "The slide page could not be found. It may have been deleted or the link updated.",
+  "errorCode_ERR_PREVIEW_TOO_LARGE": "This file is too large to preview inline.",
+  "errorCode_ERR_API_DISABLED":
+    "The {service} API is disabled for this Google Cloud project.",
+  "errorCode_ERR_FOLDER_NAME_REQUIRED": "Folder name is required.",
+  "errorCode_ERR_FILE_ID_REQUIRED": "fileId is required.",
+  "errorCode_ERR_RENAME_NAME_REQUIRED": "New file name is required for rename.",
 } as const;
 
 export type Strings = { [K in keyof typeof en]: string };
@@ -645,6 +766,114 @@ const zh: Strings = {
   settingsViewModePreview: "内置阅读预览",
   settingsViewModeEdit: "内置纯编辑",
   settingsViewModeNative: "Google 网页嵌入（适用于浏览器版/公开文档）",
+
+  filterPdf: "PDF",
+  filterImage: "图片",
+  filterOffice: "Office",
+  fileKindOther: "文件",
+
+  editorRichBannerTitle: "检测到富文本内容：图片 {images} 张、表格 {tables} 个、公式 {equations} 个。",
+  editorRichBannerDesc: "以 Markdown 写回可能无法保留图片、表格、公式等富元素。",
+  editorOpenInGoogleDocs: "在 Google Docs 中打开",
+  editorRichConfirmTitle: "确认覆盖富文本内容？",
+  editorRichConfirmDesc:
+    "此文档包含图片、表格、公式或其他富元素，保存 Markdown 会覆盖无法保留的内容。仍要继续吗？",
+  editorRichConfirmAction: "仍然覆盖",
+  editorLeaveTitle: "有未保存修改",
+  editorLeaveDesc: "当前文档有未保存修改，离开前是否保存？",
+  editorLeaveSaveAndLeave: "保存并离开",
+  editorLeaveDiscardAndLeave: "放弃修改并离开",
+  editorLeaveContinue: "继续编辑",
+  editorLeaveSaveUnavailable: "请先在表格/幻灯片编辑器内点击保存按钮再离开。",
+  editorDraftDetected: "检测到 {time} 的未保存本地草稿。",
+  editorDraftRestore: "恢复草稿",
+  editorDraftIgnore: "忽略",
+  editorConflictTitle: "云端版本已变化",
+  editorConflictDesc:
+    "该文档在 Google Drive 中已被修改。您的本地修改仍然保留，请选择处理方式。",
+  editorConflictReload: "重新加载云端最新（放弃本地修改）",
+  editorConflictOverwrite: "强制覆盖云端（保留我的修改）",
+
+  previewLoading: "正在加载文件预览...",
+  previewLoadErrorTitle: "无法预览此文件",
+  previewLoadErrorFallback: "请检查网络连接或访问权限。",
+  previewOpenInDrive: "在 Google Drive 中打开",
+  previewTooLargeTitle: "文件过大，无法预览",
+  previewTooLargeDesc: "该文件超出面板内预览大小限制，请在 Google Drive 中打开。",
+  previewUnsupportedTitle: "暂不支持面板内预览",
+  previewUnsupportedDesc: "该文件类型无法在面板内预览，请在 Google Drive 中打开查看或编辑。",
+  previewPdfFallback: "当前平台无法嵌入 PDF 预览，请在 Google Drive 中打开。",
+  previewPdfFrameTitle: "PDF 预览",
+  previewFileInfoType: "文件类型",
+  previewFileInfoSize: "文件大小",
+  previewFileInfoModified: "修改时间",
+  previewZoomOut: "缩小",
+  previewZoomIn: "放大",
+  previewZoomFit: "适应",
+  previewZoom100: "100%",
+
+  healthMenuEntry: "API 状态体检",
+  settingsSectionHealth: "API 体检",
+  settingsHealthDesc:
+    "检测 Drive、Docs、Sheets、Slides 四个 Google API 的连通性与启用状态，并给出 GCP 一键开启入口。",
+  healthRun: "立即检测",
+  healthRunning: "检测中...",
+  healthStatusOk: "已启用",
+  healthStatusDisabled: "未开启",
+  healthStatusError: "异常",
+  healthStatusSkipped: "已跳过",
+  healthEnableLink: "一键前往 GCP 开启 ↗",
+  healthAuthRequired: "请先登录 Google 账号后再进行 API 体检。",
+  healthResultIdentity: "当前身份：{identity}",
+  healthCheckedAt: "检测时间：{time}",
+  healthServiceDrive: "Google Drive API",
+  healthServiceDocs: "Google Docs API",
+  healthServiceSheets: "Google Sheets API",
+  healthServiceSlides: "Google Slides API",
+
+  errorUnknown: "未知错误",
+  "errorCode_ERR_OAUTH_CLIENT_INVALID":
+    "OAuth 客户端 JSON 无效：缺少 client_id 或 client_secret。",
+  "errorCode_ERR_OAUTH_CLIENT_NOT_FOUND": "未找到 OAuth 客户端 JSON：{path}。",
+  "errorCode_ERR_OAUTH_EXPIRED": "Google OAuth 登录已过期或被撤销，请重新点击登录。",
+  "errorCode_ERR_OAUTH_TOKEN_MISSING": "Google 令牌响应中缺少 access token。",
+  "errorCode_ERR_OAUTH_CALLBACK_EMPTY": "请输入 Google OAuth 回调链接或授权码。",
+  "errorCode_ERR_OAUTH_CALLBACK_INVALID_URL":
+    "无效的回调链接，请粘贴浏览器地址栏中的完整 URL。",
+  "errorCode_ERR_OAUTH_PROVIDER_ERROR": "Google 授权失败：{error}",
+  "errorCode_ERR_OAUTH_STATE_MISMATCH": "OAuth state 校验失败，请重新发起登录。",
+  "errorCode_ERR_OAUTH_CODE_MISSING":
+    "回调链接中缺少授权码 code，请确认已复制完整地址栏链接。",
+  "errorCode_ERR_OAUTH_PORT_IN_USE":
+    "OAuth 回调端口 {port} 已被占用，请关闭占用该端口的程序，或在设置中将 OAuth 回调端口改为 0（自动随机端口）。",
+  "errorCode_ERR_OAUTH_PORT_UNKNOWN": "无法确定 OAuth 回调服务端口。",
+  "errorCode_ERR_OAUTH_SESSION_EXPIRED":
+    "OAuth 登录会话不存在或已失效，请重新发起登录。",
+  "errorCode_ERR_OAUTH_SESSION_ENDED":
+    "当前 OAuth 登录会话已结束，请重新发起登录。",
+  "errorCode_ERR_SA_INVALID":
+    'Service Account JSON 无效（需要 "type": "service_account"、"client_email" 和 "private_key"）。',
+  "errorCode_ERR_SA_NOT_FOUND": "未找到有效的 Service Account JSON：{path}。",
+  "errorCode_ERR_SA_STORAGE_QUOTA":
+    "当前为 Service Account（服务账号）模式，Google 不再为服务账号提供个人 Drive 新建配额（仅可编辑已有共享文档，或在 Google Workspace 共享云端硬盘中新建）。请点击右上角头像退出，切换为个人 Google 账号（OAuth 2.0）登录即可正常新建文件。",
+  "errorCode_ERR_SIGNED_OUT": "Google 账号已退出，请重新登录。",
+  "errorCode_ERR_NO_CREDENTIALS":
+    "未找到 Google 凭证，请使用 Google OAuth 2.0 登录，或在「设置 → Google Docs」粘贴 Service Account JSON。",
+  "errorCode_ERR_INVALID_JSON":
+    "JSON 格式无效，请粘贴从 Google Cloud Console 下载的完整 JSON。",
+  "errorCode_ERR_DOC_RICH_CONTENT_GUARD":
+    "此文档包含富文本内容，Markdown 覆盖无法保留（图片 {images}、表格 {tables}、公式 {equations}、其他 {other}）。请确认强制覆盖或在 Google Docs 中编辑。",
+  "errorCode_ERR_DOC_REVISION_CONFLICT":
+    "云端文档在加载后已发生变化，请重新加载最新版本或强制覆盖云端。",
+  "errorCode_ERR_INLINE_SAVE_UNSUPPORTED":
+    "仅支持在线保存 Google 文档与 Markdown (.md)；{kind} 类型请使用内嵌 Google 原生页面编辑。",
+  "errorCode_ERR_SLIDE_NOT_FOUND":
+    "找不到对应的幻灯片页面，可能已被删除或链接已更新。",
+  "errorCode_ERR_PREVIEW_TOO_LARGE": "文件过大，无法在面板内预览。",
+  "errorCode_ERR_API_DISABLED": "当前 Google Cloud 项目尚未启用 {service} API。",
+  "errorCode_ERR_FOLDER_NAME_REQUIRED": "请输入文件夹名称。",
+  "errorCode_ERR_FILE_ID_REQUIRED": "缺少文件 ID。",
+  "errorCode_ERR_RENAME_NAME_REQUIRED": "重命名需要填写新的文件名称。",
 };
 
 export function getStrings(locale: UILocale): Strings {

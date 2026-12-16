@@ -232,7 +232,7 @@ describe("remote loopback manual callback fallback", () => {
         "http://127.0.0.1:49152/oauth/callback?state=wrong&code=abc",
         "expected-state",
       ),
-    ).toThrow("OAuth state 校验失败，请重新发起登录。");
+    ).toThrow(/ERR_OAUTH_STATE_MISMATCH/);
     expect(() =>
       parseLoopbackManualInput(
         "http://127.0.0.1:49152/oauth/callback?error=access_denied&error_description=User+denied",
@@ -244,7 +244,7 @@ describe("remote loopback manual callback fallback", () => {
         "http://127.0.0.1:49152/oauth/callback?state=expected-state",
         "expected-state",
       ),
-    ).toThrow(/缺少授权码/);
+    ).toThrow(/ERR_OAUTH_CODE_MISSING/);
     expect(() => parseLoopbackManualInput("   ", "expected-state")).toThrow();
   });
 
@@ -258,7 +258,7 @@ describe("remote loopback manual callback fallback", () => {
     try {
       await expect(
         manager.completeOAuthLoopbackManual("nonexistent-session", "bare-code"),
-      ).rejects.toThrow(/会话不存在|已失效/);
+      ).rejects.toThrow(/ERR_OAUTH_SESSION_EXPIRED/);
 
       const authUrl = new URL(started.authUrl);
       const state = authUrl.searchParams.get("state") ?? "";
@@ -267,7 +267,7 @@ describe("remote loopback manual callback fallback", () => {
           started.sessionId,
           `http://127.0.0.1:1234/oauth/callback?state=forged&code=fake-code`,
         ),
-      ).rejects.toThrow("OAuth state 校验失败，请重新发起登录。");
+      ).rejects.toThrow(/ERR_OAUTH_STATE_MISMATCH/);
       expect(manager.getOAuthLoopbackStatus(started.sessionId).status).toBe("pending");
       expect(state).not.toBe("forged");
     } finally {
@@ -505,9 +505,7 @@ describe("auth persistence and self-healing", () => {
       new Error("Google API HTTP 400: invalid_grant: Token has been expired or revoked."),
     );
     try {
-      await expect(manager.getAccessToken(true)).rejects.toThrow(
-        "Google OAuth 登录已过期或被撤销，请重新点击登录。",
-      );
+      await expect(manager.getAccessToken(true)).rejects.toThrow(/ERR_OAUTH_EXPIRED/);
       await expect(fs.access(settings.oauthTokenPath)).rejects.toThrow();
       await expect(manager.getAccessToken()).rejects.toThrow(/No Google credentials found/);
     } finally {

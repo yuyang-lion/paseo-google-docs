@@ -3,6 +3,7 @@ import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { createElement, useMemo, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { pluginSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { useGoogleAuthFlow } from "./use-google-auth-flow";
@@ -101,7 +102,9 @@ export function GoogleAuthGate({
   const [showServiceAccount, setShowServiceAccount] = useState(false);
   const [saJson, setSaJson] = useState("");
 
-  const displayedError = auth.loopbackError;
+  const displayedError = auth.loopbackError
+    ? formatServerError(auth.loopbackError, t)
+    : null;
   const waitingSession = auth.waitingSession;
 
   function handlePrimaryLogin() {
@@ -123,7 +126,9 @@ export function GoogleAuthGate({
       if (
         !result.ok &&
         result.error &&
-        /oauth client|invalid oauth client|credentials/i.test(result.error)
+        /oauth client|oauth 客户端|invalid oauth client|credentials|ERR_OAUTH_CLIENT/i.test(
+          result.error,
+        )
       ) {
         setShowClientSetup(true);
       }
@@ -329,7 +334,7 @@ export function GoogleAuthGate({
         {status.error && !displayedError ? (
           <Text style={{ fontSize: 12, lineHeight: 18, color: g.googleRed, textAlign: "center" }}>
             {t.authCurrentCredError}
-            {status.error}
+            {formatServerError(status.error, t)}
           </Text>
         ) : null}
 

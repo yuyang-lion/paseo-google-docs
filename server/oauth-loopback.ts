@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { createCodedError } from "../shared/errors";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
@@ -51,26 +52,28 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
 export function parseLoopbackManualInput(raw: string, expectedState: string): string {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed) {
-    throw new Error("请输入 Google OAuth 回调链接或授权码。");
+    throw createCodedError("ERR_OAUTH_CALLBACK_EMPTY");
   }
   if (/^https?:\/\//i.test(trimmed)) {
     let parsed: URL;
     try {
       parsed = new URL(trimmed);
     } catch {
-      throw new Error("无效的回调链接，请粘贴浏览器地址栏中的完整 URL。");
+      throw createCodedError("ERR_OAUTH_CALLBACK_INVALID_URL");
     }
     const oauthError = parsed.searchParams.get("error");
     if (oauthError) {
       const description = parsed.searchParams.get("error_description");
-      throw new Error(`Google 授权失败：${description || oauthError}`);
+      throw createCodedError("ERR_OAUTH_PROVIDER_ERROR", {
+        error: description || oauthError,
+      });
     }
     if (parsed.searchParams.has("state") && parsed.searchParams.get("state") !== expectedState) {
-      throw new Error("OAuth state 校验失败，请重新发起登录。");
+      throw createCodedError("ERR_OAUTH_STATE_MISMATCH");
     }
     const code = (parsed.searchParams.get("code") ?? "").trim();
     if (!code) {
-      throw new Error("回调链接中缺少授权码 code，请确认已复制完整地址栏链接。");
+      throw createCodedError("ERR_OAUTH_CODE_MISSING");
     }
     return code;
   }
@@ -178,7 +181,7 @@ export class OAuthLoopbackController {
   }
 
   failureHtml(message: string): string {
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google 认证未完成</title></head><body style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F8FAFD;color:#1F1F1F;margin:0"><div style="max-width:460px;background:#fff;border:1px solid #E0E3E7;border-radius:16px;padding:28px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.05)"><div style="font-size:40px;line-height:1">⚠️</div><h1 style="font-size:18px;margin:14px 0 8px">Google 认证未完成</h1><p style="font-size:13px;color:#5F6368;line-height:1.6;margin:0">${escapeHtml(message)}</p><p style="font-size:12px;color:#80868B;margin:12px 0 0">请返回 Paseo 重试。</p></div></body></html>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google 认证未完成 / Sign-in not completed</title></head><body style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F8FAFD;color:#1F1F1F;margin:0"><div style="max-width:460px;background:#fff;border:1px solid #E0E3E7;border-radius:16px;padding:28px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.05)"><div style="font-size:40px;line-height:1">⚠️</div><h1 style="font-size:20px;margin:14px 0 4px">Google 认证未完成</h1><h2 style="font-size:15px;font-weight:500;color:#5F6368;margin:0 0 12px">Sign-in not completed</h2><p style="font-size:13px;color:#5F6368;line-height:1.6;margin:0;word-break:break-word">${escapeHtml(message)}</p><p style="font-size:13px;color:#5F6368;line-height:1.6;margin:16px 0 0">请返回 Paseo 重试。</p><p style="font-size:12.5px;color:#80868B;line-height:1.6;margin:4px 0 0">Return to Paseo and try again.</p></div></body></html>`;
   }
 
   private async exchangeSessionCode(session: LoopbackSession, code: string): Promise<void> {
@@ -231,7 +234,7 @@ export class OAuthLoopbackController {
     const code = (reqUrl.searchParams.get("code") ?? "").trim();
     if (!code) {
       session.status = "error";
-      session.error = "Missing authorization code.";
+      session.error = createCodedError("ERR_OAUTH_CODE_MISSING").message;
       session.identity = null;
       this.clearTimer(session);
       this.sendHtml(res, 400, this.failureHtml(session.error), () => {
@@ -301,9 +304,7 @@ export class OAuthLoopbackController {
         server.removeListener("listening", onListening);
         if (error.code === "EADDRINUSE") {
           reject(
-            new Error(
-              `OAuth 回调端口 ${requestedPort} 已被占用，请关闭占用该端口的程序，或在设置中将 OAuth 回调端口改为 0（自动随机端口）。`,
-            ),
+            createCodedError("ERR_OAUTH_PORT_IN_USE", { port: requestedPort }),
           );
           return;
         }
@@ -323,7 +324,7 @@ export class OAuthLoopbackController {
       try {
         server.close();
       } catch {}
-      throw new Error("Unable to determine OAuth loopback server port.");
+      throw createCodedError("ERR_OAUTH_PORT_UNKNOWN");
     }
 
     session.server = server;
@@ -368,10 +369,10 @@ export class OAuthLoopbackController {
   ): Promise<{ ok: boolean; identity: string | null; message: string }> {
     const session = this.session;
     if (!session || session.sessionId !== sessionId) {
-      throw new Error("OAuth 登录会话不存在或已失效，请重新发起登录。");
+      throw createCodedError("ERR_OAUTH_SESSION_EXPIRED");
     }
     if (session.status !== "pending") {
-      throw new Error("当前 OAuth 登录会话已结束，请重新发起登录。");
+      throw createCodedError("ERR_OAUTH_SESSION_ENDED");
     }
     const code = parseLoopbackManualInput(callbackUrlOrCode, session.state);
     try {
@@ -389,8 +390,8 @@ export class OAuthLoopbackController {
       ok: true,
       identity: session.identity,
       message: session.identity
-        ? `Google 登录成功：${session.identity}`
-        : "Google 登录成功",
+        ? `Signed in to Google: ${session.identity}`
+        : "Signed in to Google successfully",
     };
   }
 

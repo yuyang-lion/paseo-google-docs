@@ -14,7 +14,9 @@ import {
   type DriveFile,
   type DriveSection,
 } from "../shared/rpc";
+import { hasErrorCode } from "../shared/errors";
 import { pluginSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
 import {
   DriveContentArea,
   type DriveFileActionHandlers,
@@ -45,6 +47,7 @@ export function GoogleDriveBrowser({
   onOpenFile,
   onSignedOut,
   onOpenSettings,
+  onOpenHealthCheck,
 }: {
   theme: PluginSurfaceProps["theme"];
   layout?: PluginSurfaceProps["layout"];
@@ -52,6 +55,7 @@ export function GoogleDriveBrowser({
   onOpenFile(file: DriveFile): void;
   onSignedOut(): void;
   onOpenSettings?(): void;
+  onOpenHealthCheck?(): void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const toast = useToast();
@@ -158,13 +162,14 @@ export function GoogleDriveBrowser({
     onError: (err) => {
       const message = err instanceof Error ? err.message : String(err ?? "");
       if (
-        /Service Account|storageQuotaExceeded|Service Accounts do not have storage quota|\u65b0\u5efa\u914d\u989d/i.test(
+        hasErrorCode(err, "ERR_SA_STORAGE_QUOTA") ||
+        /Service Account|storageQuotaExceeded|Service Accounts do not have storage quota/i.test(
           message,
         )
       ) {
         toast.error(t.browserServiceAccountCreateHint);
       } else {
-        toast.error(message || t.browserCreateFailedDoc);
+        toast.error(formatServerError(err, t, t.browserCreateFailedDoc));
       }
     },
   });
@@ -184,13 +189,14 @@ export function GoogleDriveBrowser({
     onError: (err) => {
       const message = err instanceof Error ? err.message : String(err ?? "");
       if (
-        /Service Account|storageQuotaExceeded|Service Accounts do not have storage quota|\u65b0\u5efa\u914d\u989d/i.test(
+        hasErrorCode(err, "ERR_SA_STORAGE_QUOTA") ||
+        /Service Account|storageQuotaExceeded|Service Accounts do not have storage quota/i.test(
           message,
         )
       ) {
         toast.error(t.browserServiceAccountCreateHint);
       } else {
-        toast.error(message || t.browserCreateFailedFolder);
+        toast.error(formatServerError(err, t, t.browserCreateFailedFolder));
       }
     },
   });
@@ -215,7 +221,7 @@ export function GoogleDriveBrowser({
       await refreshAll();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.browserFileActionFailed);
+      toast.error(formatServerError(err, t, t.browserFileActionFailed));
     },
   });
 
@@ -227,7 +233,7 @@ export function GoogleDriveBrowser({
       onSignedOut();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.browserSignOutFailed);
+      toast.error(formatServerError(err, t, t.browserSignOutFailed));
     },
   });
 
@@ -309,6 +315,7 @@ export function GoogleDriveBrowser({
         userMenuOpen={userMenuOpen}
         onToggleUserMenu={() => setUserMenuOpen((value) => !value)}
         onOpenSettings={onOpenSettings}
+        onOpenHealthCheck={onOpenHealthCheck}
         signOutPending={signOutMutation.isPending}
         onSignOut={() => signOutMutation.mutate()}
       />
@@ -364,7 +371,9 @@ export function GoogleDriveBrowser({
           isLoading={filesQuery.isLoading}
           isError={filesQuery.isError}
           errorMessage={
-            filesQuery.error instanceof Error ? filesQuery.error.message : undefined
+            filesQuery.error
+              ? formatServerError(filesQuery.error, t, t.browserLoadErrorFallback)
+              : undefined
           }
           onRetry={() => void filesQuery.refetch()}
           emptySearch={Boolean(debouncedSearch)}

@@ -19,8 +19,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { authStatusRpc } from "../shared/rpc";
+import { authStatusRpc, healthCheckRpc, type ApiHealthStatus } from "../shared/rpc";
 import { pluginSettings, type GoogleDocsSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { useGoogleAuthFlow } from "./use-google-auth-flow";
@@ -42,6 +43,7 @@ function SettingsEditor({
   const t = useMemo(() => getStrings(locale), [locale]);
 
   const getStatus = useRpc(authStatusRpc);
+  const healthCheck = useRpc(healthCheckRpc);
   const auth = useGoogleAuthFlow();
 
   const [saJsonText, setSaJsonText] = useState("");
@@ -92,10 +94,42 @@ function SettingsEditor({
           variant: "success",
         });
       } else {
-        toast.error(res.error ?? t.settingsTestFailed);
+        toast.error(
+          res.error
+            ? formatServerError(res.error, t, t.settingsTestFailed)
+            : t.settingsTestFailed,
+        );
       }
     },
   });
+
+  const healthMutation = useMutation({
+    mutationFn: () => healthCheck({}),
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.healthAuthRequired));
+    },
+  });
+
+  function healthServiceLabel(service: "drive" | "docs" | "sheets" | "slides"): string {
+    if (service === "drive") return t.healthServiceDrive;
+    if (service === "docs") return t.healthServiceDocs;
+    if (service === "sheets") return t.healthServiceSheets;
+    return t.healthServiceSlides;
+  }
+
+  function healthStatusLabel(status: ApiHealthStatus): string {
+    if (status === "ok") return t.healthStatusOk;
+    if (status === "disabled") return t.healthStatusDisabled;
+    if (status === "skipped") return t.healthStatusSkipped;
+    return t.healthStatusError;
+  }
+
+  function healthStatusColor(status: ApiHealthStatus): { bg: string; fg: string } {
+    if (status === "ok") return { bg: g.isDark ? "#173B26" : "#E6F4EA", fg: g.isDark ? "#81C995" : "#0F9D58" };
+    if (status === "disabled") return { bg: g.isDark ? "#3E3010" : "#FEF7E0", fg: g.isDark ? "#FDD663" : "#B06000" };
+    if (status === "skipped") return { bg: g.isDark ? "#282A2C" : "#F1F3F4", fg: g.textSecondary };
+    return { bg: g.isDark ? "#4A1F1D" : "#FCE8E6", fg: g.isDark ? "#F28B82" : "#D93025" };
+  }
 
   async function handleOAuthLogin() {
     const status = statusQuery.data;
@@ -105,7 +139,11 @@ function SettingsEditor({
       return;
     }
     const result = await auth.startLoopback();
-    if (!result.ok && result.error && /oauth client|credentials/i.test(result.error)) {
+    if (
+      !result.ok &&
+      result.error &&
+      /oauth client|oauth 客户端|credentials|ERR_OAUTH_CLIENT/i.test(result.error)
+    ) {
       setShowOAuthClient(true);
     }
   }
@@ -202,8 +240,9 @@ function SettingsEditor({
             hint={
               status?.identity
                 ? `${t.settingsIdentityPrefix}${status.identity}`
-                : status?.error ||
-                  `${t.settingsSaPathPrefix}${settings.values.serviceAccountPath}`
+                : status?.error
+                  ? formatServerError(status.error, t)
+                  : `${t.settingsSaPathPrefix}${settings.values.serviceAccountPath}`
             }
             actionLabel={
               testConnectionMutation.isPending ? t.settingsTesting : t.settingsTestConnection
@@ -319,7 +358,9 @@ function SettingsEditor({
                 </Pressable>
               </View>
               {auth.loopbackError ? (
-                <Text style={{ fontSize: 11.5, color: g.googleRed }}>{auth.loopbackError}</Text>
+                <Text style={{ fontSize: 11.5, color: g.googleRed }}>
+                  {formatServerError(auth.loopbackError, t)}
+                </Text>
               ) : null}
             </View>
           ) : (
@@ -397,6 +438,144 @@ function SettingsEditor({
                   </Text>
                 </Pressable>
               </View>
+            </View>
+          ) : null}
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title={t.settingsSectionHealth}>
+        <View
+          style={{
+            padding: 16,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.paperBg,
+            gap: 10,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+            {t.settingsHealthDesc}
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={healthMutation.isPending}
+              onPress={() => healthMutation.mutate()}
+              style={[
+                primaryBtnStyle,
+                healthMutation.isPending ? { opacity: 0.5 } : null,
+              ]}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
+                {healthMutation.isPending ? t.healthRunning : t.healthRun}
+              </Text>
+            </Pressable>
+            {healthMutation.data ? (
+              <Text style={{ fontSize: 11.5, color: g.textSecondary }}>
+                {t.healthCheckedAt.replace(
+                  "{time}",
+                  (() => {
+                    const d = new Date(healthMutation.data.checkedAt);
+                    const hh = String(d.getHours()).padStart(2, "0");
+                    const mi = String(d.getMinutes()).padStart(2, "0");
+                    const ss = String(d.getSeconds()).padStart(2, "0");
+                    return `${hh}:${mi}:${ss}`;
+                  })(),
+                )}
+              </Text>
+            ) : null}
+          </View>
+
+          {healthMutation.isError ? (
+            <Text style={{ fontSize: 12, color: g.googleRed }}>
+              {formatServerError(healthMutation.error, t, t.healthAuthRequired)}
+            </Text>
+          ) : null}
+
+          {healthMutation.data ? (
+            <View style={{ gap: 8 }}>
+              {!healthMutation.data.authenticated ? (
+                <Text style={{ fontSize: 12, color: g.textSecondary }}>
+                  {t.healthAuthRequired}
+                </Text>
+              ) : healthMutation.data.identity ? (
+                <Text style={{ fontSize: 11.5, color: g.textSecondary }}>
+                  {t.healthResultIdentity.replace(
+                    "{identity}",
+                    healthMutation.data.identity,
+                  )}
+                </Text>
+              ) : null}
+              {healthMutation.data.services.map((item) => {
+                const colors = healthStatusColor(item.status);
+                return (
+                  <View
+                    key={item.service}
+                    style={{
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: g.border,
+                      backgroundColor: g.canvasBg,
+                      padding: 10,
+                      gap: 6,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <Text style={{ flex: 1, minWidth: 120, fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+                        {healthServiceLabel(item.service)}
+                      </Text>
+                      <View
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                          backgroundColor: colors.bg,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: "600", color: colors.fg }}>
+                          {healthStatusLabel(item.status)}
+                        </Text>
+                      </View>
+                      {item.latencyMs !== null ? (
+                        <Text style={{ fontSize: 11, color: g.textSecondary }}>
+                          {item.latencyMs} ms
+                        </Text>
+                      ) : null}
+                    </View>
+                    {item.status === "disabled" ? (
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                        <Text style={{ flex: 1, minWidth: 140, fontSize: 11.5, color: g.textSecondary }}>
+                          {item.detail || ""}
+                        </Text>
+                        {item.enableUrl ? (
+                          <Pressable
+                            accessibilityRole="link"
+                            onPress={() => void openExternal(item.enableUrl!)}
+                            style={btnStyle}
+                          >
+                            <Icon name="ExternalLink" size={12} color={g.docsBlue} />
+                            <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.docsBlueDark }}>
+                              {t.healthEnableLink}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    ) : item.detail && item.status !== "ok" ? (
+                      <Text style={{ fontSize: 11, color: g.textSecondary }}>
+                        {item.detail}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })}
             </View>
           ) : null}
         </View>

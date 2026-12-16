@@ -140,6 +140,10 @@ function fileIconColors(kind: FileKind, dark: boolean): {
   if (kind === "sheet") return { color: "#0F9D58", glyph: "S" };
   if (kind === "slide") return { color: "#F4B400", glyph: "P" };
   if (kind === "markdown") return { color: "#7B1FA2", glyph: "M" };
+  if (kind === "pdf") return { color: "#D93025", glyph: "P" };
+  if (kind === "image") return { color: "#00ACC1", glyph: "I" };
+  if (kind === "office") return { color: "#00796B", glyph: "W" };
+  if (kind === "other") return { color: "#80868B", glyph: "?" };
   return { color: "#2684FC", glyph: "D" };
 }
 
@@ -235,6 +239,82 @@ export function GoogleFileIcon({
             },
             "MD",
           ),
+        ]}
+      </Svg>
+    );
+  }
+
+  if (kind === "pdf") {
+    return (
+      <Svg width={size} height={size}>
+        {[
+          h("path", {
+            fill: "#D93025",
+            d: "M6 2h7l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
+          }),
+          h("path", { fill: "#F28B82", d: "M13 2v5h5z" }),
+          h(
+            "text",
+            {
+              x: 12,
+              y: 17,
+              textAnchor: "middle",
+              fontSize: 5.2,
+              fontWeight: 700,
+              fill: "#FFFFFF",
+              fontFamily: "Arial, Helvetica, sans-serif",
+            },
+            "PDF",
+          ),
+        ]}
+      </Svg>
+    );
+  }
+
+  if (kind === "image") {
+    return (
+      <Svg width={size} height={size}>
+        {[
+          h("rect", { x: 3, y: 4, width: 18, height: 16, rx: 3, fill: "#00ACC1" }),
+          h("circle", { cx: 8.2, cy: 9.2, r: 1.8, fill: "#FFFFFF", opacity: 0.95 }),
+          h("path", {
+            fill: "#FFFFFF",
+            opacity: 0.92,
+            d: "M5.2 17.5l3.8-4.6 2.6 2.9 2.2-2.2 4.8 3.9H5.2z",
+          }),
+        ]}
+      </Svg>
+    );
+  }
+
+  if (kind === "office") {
+    return (
+      <Svg width={size} height={size}>
+        {[
+          h("rect", { x: 3, y: 3, width: 18, height: 18, rx: 3, fill: "#00796B" }),
+          h("path", {
+            d: "M6.5 8.5h11M6.5 12h11M6.5 15.5h7",
+            stroke: "#FFFFFF",
+            strokeWidth: 1.5,
+            strokeLinecap: "round",
+            opacity: 0.92,
+          }),
+        ]}
+      </Svg>
+    );
+  }
+
+  if (kind === "other") {
+    return (
+      <Svg width={size} height={size}>
+        {[
+          h("path", {
+            fill: "#80868B",
+            d: "M6 2h7l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
+          }),
+          h("path", { fill: "#C4C7C5", d: "M13 2v5h5z" }),
+          h("rect", { x: 7, y: 12, width: 8, height: 1.6, rx: 0.8, fill: "#FFFFFF", opacity: 0.9 }),
+          h("rect", { x: 7, y: 15.5, width: 5.5, height: 1.6, rx: 0.8, fill: "#FFFFFF", opacity: 0.9 }),
         ]}
       </Svg>
     );

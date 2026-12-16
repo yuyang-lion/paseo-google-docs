@@ -4,13 +4,14 @@ A **Material 3 Google Drive workspace** inside [Paseo](https://paseo.sh): sign i
 
 ## Features
 
-- **Material 3 Drive browser**: Search, My Drive / Shared with me / Recent / Starred / Trash, breadcrumb folder navigation, type filters, list & grid views, storage quota, create/rename/star/trash/restore, and new folders.
-- **In-panel editors**: Open Google Docs, Sheets, Slides, and Markdown files without leaving Paseo; rename, save, preview Markdown, edit sheet grids, read comments, and open the original Google web app in one click.
+- **Material 3 Drive browser**: Search, My Drive / Shared with me / Recent / Starred / Trash, breadcrumb folder navigation, full-type visibility & filters (Docs, Sheets, Slides, Markdown, PDF, Images, Office, Other), list & grid views, storage quota, create/rename/star/trash/restore, and new folders.
+- **In-panel editors & file preview**: Edit Google Docs (styled Markdown write-back, rich-content safety guard, optimistic revision conflict resolution), Sheets, Slides, and Markdown files without leaving Paseo, with Paseo tab dirty-state tracking, leave confirmation, and 7-day local auto-draft recovery; preview PDF, images (fit/zoom), and text/code files inline.
+- **Google API health check**: Built-in diagnostics for Drive, Docs, Sheets, and Slides APIs with latency badges and one-click Google Cloud Console enable links when an API is disabled.
 - **RFC 8252 OAuth 2.0 sign-in**: System browser authorization with a `127.0.0.1` loopback callback, PKCE `S256`, `state` validation, persistent refresh tokens, and `0600` local storage.
 - **Remote-friendly**: Remote-server users can paste the browser callback URL into Paseo, or configure a fixed loopback port with SSH port forwarding.
 - **Service Account support**: Paste a Service Account JSON for permanent access to shared team folders / shared drives.
 - **6 Agent tools**: `google_docs_list`, `google_docs_read`, `google_docs_save`, `google_docs_create`, `google_docs_comments`, `google_sheets_save`.
-- **Bilingual UI** (Chinese / English, automatic or manual) and zero native npm runtime dependencies.
+- **Full bilingual UI & error i18n** (Chinese / English, automatic or manual) across client & server errors, with zero native npm runtime dependencies.
 
 ## Installation
 

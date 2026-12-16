@@ -60,6 +60,29 @@ function ownerInitial(file: DriveFile, g: GooglePalette, t: Strings): string {
   return name.trim().charAt(0).toUpperCase() || t.browserOwnerMe;
 }
 
+function fileKindLabel(kind: DriveFile["fileKind"], t: Strings): string {
+  switch (kind) {
+    case "doc":
+      return t.filterDoc;
+    case "sheet":
+      return t.filterSheet;
+    case "slide":
+      return t.filterSlide;
+    case "markdown":
+      return t.filterMarkdown;
+    case "pdf":
+      return t.filterPdf;
+    case "image":
+      return t.filterImage;
+    case "office":
+      return t.filterOffice;
+    case "other":
+      return t.fileKindOther;
+    default:
+      return "";
+  }
+}
+
 function MenuActions({
   file,
   g,
@@ -291,6 +314,11 @@ export function DriveListView({
                   {file.starred ? (
                     <Text style={{ fontSize: 13, color: "#F4B400" }}>★</Text>
                   ) : null}
+                  {!file.isFolder ? (
+                    <Text style={{ fontSize: 10.5, color: g.textSecondary }}>
+                      {fileKindLabel(file.fileKind, t)}
+                    </Text>
+                  ) : null}
                 </View>
 
                 {!compact ? (
@@ -514,7 +542,8 @@ export function DriveGridView({
                       {file.name}
                     </Text>
                     <Text numberOfLines={1} style={{ fontSize: 10.5, color: g.textSecondary }}>
-                      {ownerDisplay} · {formatDriveTime(file.modifiedTime)}
+                      {fileKindLabel(file.fileKind, t)} · {ownerDisplay} · {formatDriveTime(file.modifiedTime)}
+                      {file.size !== null ? ` · ${formatDriveBytes(file.size)}` : ""}
                     </Text>
                   </View>
                   <Pressable
@@ -556,7 +585,15 @@ export function DriveGridView({
   );
 }
 
-export type DriveFilterKind = "all" | "doc" | "sheet" | "slide" | "markdown";
+export type DriveFilterKind =
+  | "all"
+  | "doc"
+  | "sheet"
+  | "slide"
+  | "markdown"
+  | "pdf"
+  | "image"
+  | "office";
 
 export function DriveContentToolbar({
   g,
@@ -591,6 +628,9 @@ export function DriveContentToolbar({
     { id: "sheet", label: t.filterSheet },
     { id: "slide", label: t.filterSlide },
     { id: "markdown", label: t.filterMarkdown },
+    { id: "pdf", label: t.filterPdf },
+    { id: "image", label: t.filterImage },
+    { id: "office", label: t.filterOffice },
   ];
   const sectionLabels: Record<DriveSection, string> = {
     "my-drive": t.navMyDrive,

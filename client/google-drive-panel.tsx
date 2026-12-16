@@ -9,6 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { authStatusRpc, type DriveFile } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
+import { FilePreviewView } from "./file-preview-view";
 import { GoogleAuthGate } from "./google-auth-gate";
 import { GoogleDocEditorView } from "./google-doc-editor-view";
 import { GoogleDriveBrowser } from "./google-drive-browser";
@@ -41,16 +43,29 @@ export function GoogleDrivePanel({ theme, layout, tab, openSettings }: GoogleDri
   });
 
   const [selectedFile, setSelectedFile] = useState<DriveFile | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
   const status = statusQuery.data;
   const authenticated = Boolean(status?.authenticated);
 
   useEffect(() => {
     if (!authenticated) {
       setSelectedFile(null);
+      setEditorDirty(false);
     }
   }, [authenticated]);
 
   const setTabTitle = tab?.setTitle;
+  const setTabModified = tab?.setModified;
+
+  useEffect(() => {
+    setTabModified?.(Boolean(selectedFile && editorDirty));
+  }, [setTabModified, selectedFile, editorDirty]);
+
+  useEffect(() => {
+    return () => {
+      setTabModified?.(false);
+    };
+  }, [setTabModified]);
   const title = !authenticated ? t.panelTabLogin : selectedFile ? selectedFile.name : t.panelTabDrive;
 
   useEffect(() => {
@@ -113,8 +128,8 @@ export function GoogleDrivePanel({ theme, layout, tab, openSettings }: GoogleDri
             {t.panelStatusErrorTitle}
           </Text>
           <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary, textAlign: "center" }}>
-            {statusQuery.error instanceof Error
-              ? statusQuery.error.message
+            {statusQuery.error
+              ? formatServerError(statusQuery.error, t, t.panelStatusErrorFallback)
               : t.panelStatusErrorFallback}
           </Text>
           <Pressable
@@ -167,19 +182,41 @@ export function GoogleDrivePanel({ theme, layout, tab, openSettings }: GoogleDri
             refreshGoogleData();
           }}
           onOpenSettings={openSettings ? () => openSettings("google-docs") : undefined}
+          onOpenHealthCheck={openSettings ? () => openSettings("google-docs") : undefined}
         />
       </View>
 
       {selectedFile ? (
-        <GoogleDocEditorView
-          theme={theme}
-          layout={layout}
-          file={selectedFile}
-          onBack={() => setSelectedFile(null)}
-          onTitleChange={(nextTitle) =>
-            setSelectedFile((prev) => (prev ? { ...prev, name: nextTitle } : prev))
-          }
-        />
+        selectedFile.fileKind === "pdf" ||
+        selectedFile.fileKind === "image" ||
+        selectedFile.fileKind === "office" ||
+        selectedFile.fileKind === "other" ? (
+          <FilePreviewView
+            theme={theme}
+            layout={layout}
+            file={selectedFile}
+            onBack={() => {
+              setEditorDirty(false);
+              setTabModified?.(false);
+              setSelectedFile(null);
+            }}
+          />
+        ) : (
+          <GoogleDocEditorView
+            theme={theme}
+            layout={layout}
+            file={selectedFile}
+            onDirtyChange={setEditorDirty}
+            onBack={() => {
+              setEditorDirty(false);
+              setTabModified?.(false);
+              setSelectedFile(null);
+            }}
+            onTitleChange={(nextTitle) =>
+              setSelectedFile((prev) => (prev ? { ...prev, name: nextTitle } : prev))
+            }
+          />
+        )
       ) : null}
     </View>
   );

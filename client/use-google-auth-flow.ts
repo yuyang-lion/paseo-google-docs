@@ -12,6 +12,7 @@ import {
   signOutRpc,
 } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
 import { getStrings, resolveLocale } from "./i18n";
 import { openExternal } from "./web";
 
@@ -93,10 +94,11 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
           timer = null;
           setWaitingSession(null);
           setLoopbackError(
-            res.error ||
-              (res.status === "expired"
+            res.error
+              ? formatServerError(res.error, tRef.current, tRef.current.authLoopbackIncomplete)
+              : res.status === "expired"
                 ? tRef.current.authLoopbackExpired
-                : tRef.current.authLoopbackIncomplete),
+                : tRef.current.authLoopbackIncomplete,
           );
         }
       } catch {
@@ -133,7 +135,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       await openExternal(res.authUrl);
       return { ok: true };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatServerError(err, tRef.current, tRef.current.authLoopbackIncomplete);
       setLoopbackError(message);
       toast.error(message);
       return { ok: false, error: message };
@@ -171,7 +173,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       callbacksRef.current.onAuthenticated?.({ identity: res.identity, via: "oauth" });
       return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatServerError(err, tRef.current, tRef.current.authLoopbackIncomplete);
       setLoopbackError(message);
       toast.error(message);
       return false;
@@ -188,7 +190,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       await invalidateAll();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSaveOAuthClientFailed);
+      toast.error(formatServerError(err, t, t.settingsSaveOAuthClientFailed));
     },
   });
 
@@ -207,7 +209,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSaveSaFailed);
+      toast.error(formatServerError(err, t, t.settingsSaveSaFailed));
     },
   });
 
@@ -225,7 +227,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsResumeFailed);
+      toast.error(formatServerError(err, t, t.settingsResumeFailed));
     },
   });
 
@@ -238,7 +240,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       callbacksRef.current.onSignedOut?.();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSignOutFailed);
+      toast.error(formatServerError(err, t, t.settingsSignOutFailed));
     },
   });
 
