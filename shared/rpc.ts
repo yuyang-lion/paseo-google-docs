@@ -1,0 +1,203 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const fileKindSchema = z.enum(["folder", "doc", "sheet", "slide", "markdown"]);
+export type FileKind = z.infer<typeof fileKindSchema>;
+
+export const creatableKindSchema = z.enum(["doc", "sheet", "slide", "markdown"]);
+export type CreatableFileKind = z.infer<typeof creatableKindSchema>;
+
+export const driveFileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mimeType: z.string(),
+  fileKind: fileKindSchema,
+  isFolder: z.boolean(),
+  modifiedTime: z.string().nullable(),
+  webViewLink: z.string(),
+  embedUrl: z.string(),
+  embedMinimalUrl: z.string(),
+  parents: z.array(z.string()),
+  ownerEmail: z.string().nullable(),
+});
+
+export type DriveFile = z.infer<typeof driveFileSchema>;
+
+export const sheetTabSchema = z.object({
+  title: z.string(),
+  sheetId: z.number().int(),
+  rows: z.array(z.array(z.string())),
+});
+
+export type SheetTab = z.infer<typeof sheetTabSchema>;
+
+export const docCommentReplySchema = z.object({
+  author: z.string(),
+  content: z.string(),
+  createdTime: z.string().nullable(),
+});
+
+export const docCommentSchema = z.object({
+  id: z.string(),
+  author: z.string(),
+  content: z.string(),
+  quotedText: z.string().nullable(),
+  resolved: z.boolean(),
+  createdTime: z.string().nullable(),
+  replies: z.array(docCommentReplySchema),
+});
+
+export type DocComment = z.infer<typeof docCommentSchema>;
+
+export const authStatusRpc = defineRpc({
+  name: "gdocs.status",
+  input: z.object({
+    forceRefresh: z.boolean().optional(),
+  }),
+  output: z.object({
+    authenticated: z.boolean(),
+    activeMode: z.enum(["service_account", "oauth2", "unconfigured", "error"]),
+    identity: z.string().nullable(),
+    serviceAccountPath: z.string(),
+    serviceAccountPresent: z.boolean(),
+    oauthClientPresent: z.boolean(),
+    oauthTokenPresent: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const saveCredentialsRpc = defineRpc({
+  name: "gdocs.save-credentials",
+  input: z.object({
+    kind: z.enum(["service_account", "oauth_client"]),
+    jsonText: z.string().min(2),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    savedPath: z.string(),
+    identity: z.string().nullable(),
+    message: z.string(),
+  }),
+});
+
+export const oauthStartRpc = defineRpc({
+  name: "gdocs.oauth-start",
+  input: z.object({}),
+  output: z.object({
+    authUrl: z.string(),
+  }),
+});
+
+export const oauthExchangeRpc = defineRpc({
+  name: "gdocs.oauth-exchange",
+  input: z.object({
+    codeOrUrl: z.string().min(4),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    hasRefreshToken: z.boolean(),
+    message: z.string(),
+  }),
+});
+
+export const listFilesRpc = defineRpc({
+  name: "gdocs.list",
+  input: z.object({
+    query: z.string().optional(),
+    folderId: z.string().optional(),
+    fileKind: z.enum(["all", "doc", "sheet", "slide", "markdown"]).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  }),
+  output: z.object({
+    folders: z.array(driveFileSchema),
+    files: z.array(driveFileSchema),
+  }),
+});
+
+export const readDocRpc = defineRpc({
+  name: "gdocs.read",
+  input: z.object({
+    documentId: z.string().min(1),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    fileKind: creatableKindSchema,
+    mimeType: z.string(),
+    revisionId: z.string().nullable(),
+    webViewLink: z.string(),
+    embedUrl: z.string(),
+    embedMinimalUrl: z.string(),
+    plainText: z.string(),
+    markdown: z.string(),
+    editableInline: z.boolean(),
+    charCount: z.number().int(),
+    sheetsApiEnabled: z.boolean().optional(),
+    sheetsApiHint: z.string().nullable().optional(),
+    sheetTabs: z.array(sheetTabSchema).optional(),
+  }),
+});
+
+export const saveDocRpc = defineRpc({
+  name: "gdocs.save",
+  input: z.object({
+    documentId: z.string().min(1),
+    content: z.string(),
+    title: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    fileKind: creatableKindSchema,
+    revisionId: z.string().nullable(),
+    charCount: z.number().int(),
+    savedAt: z.string(),
+  }),
+});
+
+export const saveSheetRpc = defineRpc({
+  name: "gdocs.save-sheet",
+  input: z.object({
+    documentId: z.string().min(1),
+    sheetTitle: z.string().min(1),
+    rows: z.array(z.array(z.string())),
+    title: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    sheetTitle: z.string(),
+    updatedRows: z.number().int(),
+    updatedCells: z.number().int(),
+    savedAt: z.string(),
+  }),
+});
+
+export const createDocRpc = defineRpc({
+  name: "gdocs.create",
+  input: z.object({
+    title: z.string().min(1),
+    fileKind: creatableKindSchema.default("doc"),
+    content: z.string().optional(),
+    folderId: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    fileKind: creatableKindSchema,
+    webViewLink: z.string(),
+    embedUrl: z.string(),
+    embedMinimalUrl: z.string(),
+  }),
+});
+
+export const commentsRpc = defineRpc({
+  name: "gdocs.comments",
+  input: z.object({
+    documentId: z.string().min(1),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    comments: z.array(docCommentSchema),
+  }),
+});
