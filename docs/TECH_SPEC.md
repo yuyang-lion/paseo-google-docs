@@ -1,8 +1,8 @@
-# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.0.2）
+# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.0.5）
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **架构版本** | `v0.0.2`（模块化分层 + 统一认证体系 + 四大编辑器套件） |
+| **架构版本** | `v0.0.5`（领域分层服务端 + 模块化编辑器套件 + 全链路双语错误码 + 11 个 Agent 工具） |
 | **软件架构师** | Neon |
 | **研发实现** | DeepSeek 4.1 |
 | **运行时要求** | Paseo `>=0.21.3` · 纯 Node.js（零第三方运行时 npm 依赖） |
@@ -15,86 +15,92 @@
 flowchart TB
     subgraph Client["Paseo Client Layer (React Native / Web)"]
         Entry["index.client.tsx<br/>Panel / Screen / Sidebar / Command / /gdocs"]
-        Panel["GoogleDrivePanel<br/>路由容器 + tab.setTitle 动态标题"]
+        Panel["GoogleDrivePanel<br/>路由容器 + tab.setTitle / tab.setModified"]
         AuthHook["useGoogleAuthFlow<br/>统一登录状态机 Hook"]
         AuthGate["GoogleAuthGate<br/>极简认证页 + 3步引导 + 远程兜底"]
-        Settings["GoogleDocsSettingsScreen<br/>语言 / 端口 / 认证 / Agent 开关"]
+        Settings["GoogleDocsSettingsScreen<br/>语言 / 端口 / 认证 / API 体检 / Agent 开关"]
 
         subgraph DriveUI["Material 3 Google Drive (Modular)"]
-            Browser["GoogleDriveBrowser (薄容器)"]
+            Browser["GoogleDriveBrowser<br/>分页 / 排序 / 上传 / 移动 / 共享"]
             Header["drive-header.tsx"]
             Sidebar["drive-sidebar.tsx"]
             FileViews["drive-file-views.tsx"]
-            Modals["drive-modals.tsx"]
+            Modals["drive-modals.tsx + share-modal.tsx"]
         end
 
-        subgraph Editors["Workspace Editors Suite"]
-            DocEditor["GoogleDocEditorView<br/>A4白纸 + #EDF2FA工具栏 + MarkdownPreview"]
-            SheetEditor["GoogleSheetEditor<br/>绿色网格 + fx栏 + 多Sheet"]
-            SlideEditor["SlideEditor<br/>琥珀黄 16:9 胶片栏 + 舞台 + 放映模式"]
+        subgraph Editors["Workspace Editors & Preview Suite"]
+            DocEditor["GoogleDocEditorView<br/>A4白纸 + MarkdownPreview + 草稿恢复"]
+            DocParts["doc-comments-drawer.tsx + doc-editor-modals.tsx"]
+            SheetEditor["GoogleSheetEditor + sheet-csv.ts<br/>绿色网格 + Tab CRUD + CSV + 键盘导航"]
+            SlideEditor["SlideEditor<br/>琥珀黄 16:9 胶片栏 + 备注 + 删页/排序"]
+            FilePreview["FilePreviewView<br/>PDF / 图片缩放 / 文本预览 / 下载"]
         end
     end
 
     subgraph Server["Paseo Plugin Daemon (Pure Node.js)"]
         ServerEntry["index.server.ts (RPC + agent.open.before)"]
         AuthMgr["GoogleAuthManager<br/>OAuth优先 -> SA其次 + .signed-out + invalid_grant自愈"]
-        Loopback["OAuthLoopbackController<br/>127.0.0.1 + PKCE S256 + state + 双语成功页"]
-        Api["GoogleDocsApi (编排门面)"]
-        DriveUtils["drive-utils.ts"]
-        DocsParser["docs-parser.ts"]
-        SlidesParser["slides-parser.ts"]
+        Loopback["OAuthLoopbackController<br/>127.0.0.1 + PKCE S256 + state + 双语回调页"]
+        Health["health-check.ts (Drive/Docs/Sheets/Slides 体检)"]
+        ApiFacade["GoogleDocsApi (google-api.ts 门面)"]
+        ApiDomains["api-common / api-drive / api-docs<br/>api-sheets-slides / api-comments"]
+        Parsers["drive-utils / docs-parser / docs-markdown / slides-parser"]
         Http["http-client.ts (CONNECT 代理)"]
-        AgentTools["agent-tools.ts (6 Tools)"]
+        AgentTools["agent-tools.ts (11 Tools)"]
     end
 
     Entry --> Panel & Settings
-    Panel --> AuthGate & Browser & DocEditor
+    Panel --> AuthGate & Browser & DocEditor & FilePreview
     AuthGate & Settings --> AuthHook
     Browser --> Header & Sidebar & FileViews & Modals
-    DocEditor --> SheetEditor & SlideEditor
+    DocEditor --> DocParts & SheetEditor & SlideEditor
     Client <--> ServerEntry
-    ServerEntry --> AuthMgr & Api & AgentTools
+    ServerEntry --> AuthMgr & ApiFacade & Health & AgentTools
     AuthMgr --> Loopback & Http
-    Api --> DriveUtils & DocsParser & SlidesParser & Http
+    ApiFacade --> ApiDomains --> Parsers & Http
 ```
 
 ---
 
 ## 2. 模块清单与职责边界
 
-### 2.1 服务端（`server/` + `shared/`）
+### 2.1 共享层（`shared/`）
 | 模块 | 职责 |
 | :--- | :--- |
-| `shared/settings.ts` | Host Settings Schema (`version: 6`)：路径配置、默认文件夹、`enableAgentTools`、`defaultViewMode`、`uiLanguage`、`oauthLoopbackPort`（向后兼容 v3/v4/v5） |
-| `shared/rpc.ts` | 全部 Zod 强类型 RPC 合约（认证、Drive CRUD、Docs/Sheets/Slides 读写与评论） |
-| `server/http-client.ts` | 纯 Node.js HTTPS 客户端，原生支持 `HTTP_PROXY`/`HTTPS_PROXY` 鉴权 CONNECT 隧道与连接即时释放 |
-| `server/oauth-loopback.ts` | 独立 RFC 8252 本地回环控制器：`127.0.0.1` 随机/固定端口绑定、PKCE `S256`、`state` CSRF 校验、`parseLoopbackManualInput`、5 分钟超时与 `EADDRINUSE` 处理、双语 `successHtml`/`failureHtml` |
-| `server/google-auth.ts` | `GoogleAuthManager`：优先级 `OAuth 2.0 Refresh Token > Service Account RS256 JWT`；`.signed-out` 持久化退出态；`invalid_grant` 自动清理失效 Token 并提示重登 |
-| `server/drive-utils.ts` | MIME 分类、文档 ID 提取、Drive v3 多视图查询构建与单引号/反斜杠转义、Service Account 0 GB 配额 403 友好中文错误转换 |
-| `server/docs-parser.ts` | Google Docs JSON → 纯文本 / Markdown 转换 |
-| `server/slides-parser.ts` | Google Slides API v1 解析（标题/正文占位符、多文本框、演讲者备注）与文本框创建请求构造 |
-| `server/google-api.ts` | `GoogleDocsApi` 统一门面：Drive v3 / Docs v1 / Sheets v4 / Slides v1 读写、新建、重命名、星标、回收站、评论 |
-| `server/agent-tools.ts` | 挂载至 Paseo 交互式 Agent 的 6 个工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_sheets_save`、`google_docs_create`、`google_docs_comments` |
+| `shared/settings.ts` | Host Settings Schema (`version: 6`)：路径配置、默认文件夹、`enableAgentTools`、`defaultViewMode`、`uiLanguage`、`oauthLoopbackPort` |
+| `shared/rpc.ts` | 全部 Zod 强类型 RPC 合约（认证、Drive CRUD/上传/移动/导出/权限、Docs 读写/追加、Sheets 读写/Tab 管理、Slides 读写/增删/排序、评论 CRUD、API 体检） |
+| `shared/errors.ts` | 统一跨 RPC 编码错误协议 `[GDOCS_ERR:<CODE>|<JSON>]`，`createCodedError` / `parseCodedError` / `hasErrorCode` |
 
-### 2.2 客户端（`client/`）
+### 2.2 服务端（`server/`）
 | 模块 | 职责 |
 | :--- | :--- |
-| `client/google-drive-panel.tsx` | 状态路由容器（AuthGate / DriveBrowser / DocEditorView），管理 `tab?.setTitle` 动态标题与 Drive 保活挂载 |
-| `client/use-google-auth-flow.ts` | 统一前端登录 Hook（被 `GoogleAuthGate` 与 `SettingsScreen` 共享），彻底消除认证逻辑漂移 |
-| `client/google-auth-gate.tsx` | Google 认证页：Google 四色 G 标志、3 步 OAuth 引导、回环轮询、远程回调粘贴兜底、Service Account 折叠入口 |
-| `client/google-drive-browser.tsx` | Drive 薄容器，组合 `drive-header.tsx`、`drive-sidebar.tsx`、`drive-file-views.tsx`、`drive-modals.tsx` |
-| `client/google-doc-editor-view.tsx` | 统一文档编辑容器：Word/Markdown A4 纸张画布 + `#EDF2FA` 格式化工具栏 + `Cmd/Ctrl+S` + 评论抽屉 + 嵌入预览，并路由至 `GoogleSheetEditor` / `SlideEditor` |
-| `client/doc-format.ts` | 文档快捷排版纯函数（标题/粗体/斜体/列表/待办/引用/代码块/表格/分割线） |
-| `client/sheet-editor.tsx` | Google Sheets 绿色主题电子表格网格 + `fx` 公式栏 + 多 Sheet 标签编辑器 |
-| `client/slide-editor.tsx` | Google Slides 琥珀黄 16:9 缩略图胶片栏 + 16:9 演示舞台 + 演讲者备注 + 放映模式 |
-| `client/markdown-preview.tsx` | GFM Markdown 格式化渲染器 |
-| `client/google-icons.tsx` & `google-theme.ts` | Google Material 3 官方矢量 SVG 图标库与自动明暗色板 |
-| `client/i18n.ts` | 强类型中英双语字典（`zh-CN` / `en` 100% key 对齐） |
+| `server/http-client.ts` | 纯 Node.js HTTPS 客户端，支持 `HTTP_PROXY`/`HTTPS_PROXY` 鉴权 CONNECT 隧道与 `throwOnHttpError` |
+| `server/oauth-loopback.ts` | RFC 8252 本地回环控制器：`127.0.0.1` 随机/固定端口、PKCE `S256`、`state` CSRF 校验、远程手动粘贴解析、中英双语回调页 |
+| `server/google-auth.ts` | `GoogleAuthManager`：`OAuth 2.0 > Service Account` 优先级、`.signed-out` 持久化、`invalid_grant` 自动自愈 |
+| `server/health-check.ts` | 并行探测 Drive / Docs / Sheets / Slides 四大 API 连通性、延迟与未启用服务 GCP 启用链接提取 |
+| `server/drive-utils.ts` | 全类型 MIME 分类（含 `pdf`/`image`/`office`/`other`）、ID 提取、分页与 `quotaBytesUsed` 排序查询构建、Service Account 0 GB 配额错误映射 |
+| `server/docs-parser.ts` | Google Docs JSON → 纯文本/Markdown 转换与 `inspectDocRichContent` 富元素检测 |
+| `server/docs-markdown.ts` | Markdown → Google Docs `batchUpdate` AST 转换（全量样式写回与无损 `buildMarkdownToDocsAppendRequests` 追加，UTF-16 索引与安全链接过滤） |
+| `server/slides-parser.ts` | Google Slides API v1 解析（标题/正文/演讲者备注 `notesObjectId`）与 `computeSlideInsertionIndex` 排序索引计算 |
+| `server/api-*.ts` + `server/google-api.ts` | 领域拆分（`api-common`、`api-drive`、`api-docs`、`api-sheets-slides`、`api-comments`），由 `GoogleDocsApi` 统一门面暴露 |
+| `server/agent-tools.ts` | 11 个交互式 Agent 工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share` |
+
+### 2.3 客户端（`client/`）
+| 模块 | 职责 |
+| :--- | :--- |
+| `client/google-drive-panel.tsx` | 状态路由容器（AuthGate / DriveBrowser / DocEditorView / FilePreviewView），同步 `tab.setTitle` 与 `tab.setModified` |
+| `client/use-google-auth-flow.ts` & `client/google-auth-gate.tsx` | 共享认证 Hook 与极简 OAuth 2.0 / Service Account 登录页 |
+| `client/google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` | Material 3 Drive 浏览器（`useInfiniteQuery` 分页、排序、上传、移动、副本、共享权限弹窗、永久删除二次确认） |
+| `client/google-doc-editor-view.tsx` + `doc-comments-drawer.tsx` + `doc-editor-modals.tsx` + `draft-storage.ts` | 统一文档编辑容器（A4 白纸、Markdown 预览、7 天本地草稿恢复、乐观锁冲突/富文本保护/安全追加/离开确认、互动评论抽屉、多格式导出、一键复制给 Agent） |
+| `client/sheet-editor.tsx` + `client/sheet-csv.ts` | Google Sheets 绿色网格编辑器（Tab 增删改、CSV/TSV 导入导出、`Tab`/`Enter` 键盘导航、统一保存句柄） |
+| `client/slide-editor.tsx` | Google Slides 16:9 编辑器（可编辑演讲者备注、增删页、上下移页、放映模式、统一保存句柄） |
+| `client/file-preview-view.tsx` | PDF（Blob URL iframe）、图片（`<img>` 适应/缩放）与文本文件只读安全预览 + 原文件下载 |
+| `client/error-i18n.ts` & `client/i18n.ts` & `client/web.tsx` | 前后端错误码双语渲染层、100% 对齐 `zh-CN`/`en` 字典、安全剪贴板与延迟回收 Blob 下载工具 |
 
 ---
 
 ## 3. 安全边界与合规设计
-1. **OAuth 回调隔离**：回环 HTTP Server 仅监听 `127.0.0.1`，严格校验 `state` 与 PKCE `code_verifier`，完成/超时/卸载立即关闭释放端口。
-2. **HTML 转义防 XSS**：回调成功/失败页所有动态字段（邮箱、错误描述）均经过 `escapeHtml` 转义。
-3. **查询防注入**：所有 Drive API `q` 查询的 `query` 和 `folderId` 参数均对 `\` 和 `'` 进行转义。
-4. **最小权限落盘**：`oauth-client.json`、`oauth-token.json`、`service-account.json`、`.signed-out` 全部以 `0600` 原子写入宿主机 `~/.config/google-docs-mcp/`，`.gitignore` 严格屏蔽。
+1. **OAuth 回调隔离**：回环 HTTP Server 仅监听 `127.0.0.1`，严格校验 `state` 与 PKCE `code_verifier`，完成/超时/卸载立即释放端口。
+2. **XSS / 链接 / SVG 防护**：回调 HTML 全量转义；Docs Markdown 链接仅放行 `http/https/mailto`；图片预览仅用 `<img>` 隔离 SVG 脚本执行。
+3. **体积与内存守卫**：文件预览、上传、导出均在前后双阶段校验 10 MB / 512 KB 上限，二进制 multipart 采用 `Buffer.concat` 零损拼接。
+4. **最小权限落盘**：所有凭据与 `.signed-out` 标记以 `0600` 原子写入 `~/.config/google-docs-mcp/`，严禁进入仓库。

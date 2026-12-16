@@ -1,12 +1,16 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { SheetTab } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
+import { formatServerError } from "./error-i18n";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
-import { openExternal } from "./web";
+import { parseCsvText, serializeCsvRows } from "./sheet-csv";
+import { copyToClipboard, downloadTextFile, openExternal } from "./web";
+
+const CellTextInput = TextInput as unknown as ComponentType<Record<string, unknown>>;
 
 function colLetter(index: number): string {
   let n = index;
@@ -58,6 +62,7 @@ export function GoogleSheetEditor({
   saving,
   onSave,
   onDirtyChange,
+  onTabAction,
   registerSaveHandler,
 }: {
   theme: PluginSurfaceProps["theme"];
@@ -67,6 +72,11 @@ export function GoogleSheetEditor({
   saving: boolean;
   onSave: (sheetTitle: string, rows: string[][]) => void | Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
+  onTabAction?: (input: {
+    action: "add" | "rename" | "delete";
+    sheetId?: number;
+    title?: string;
+  }) => Promise<unknown>;
   registerSaveHandler?: (fn: (() => Promise<boolean>) | null) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
@@ -75,6 +85,7 @@ export function GoogleSheetEditor({
     settingsState.status === "ready" ? settingsState.values.uiLanguage : "auto",
   );
   const t = useMemo(() => getStrings(locale), [locale]);
+  const toast = useToast();
   const [activeTabIdx, setActiveTabIdx] = useState(0);
   const activeTab = tabs[activeTabIdx] ?? tabs[0] ?? { title: "Sheet1", sheetId: 0, rows: [] };
 
@@ -82,6 +93,15 @@ export function GoogleSheetEditor({
   const [baselineKey, setBaselineKey] = useState<string>(() => JSON.stringify(activeTab.rows));
   const [dirty, setDirty] = useState(false);
   const [selectedCell, setSelectedCell] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
+  const [tabDialog, setTabDialog] = useState<{
+    mode: "add" | "rename";
+    value: string;
+  } | null>(null);
+  const [tabBusy, setTabBusy] = useState(false);
+  const [deleteTabConfirmOpen, setDeleteTabConfirmOpen] = useState(false);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [csvImportText, setCsvImportText] = useState("");
+  const cellRefs = useRef<Record<string, { focus?: () => void } | null>>({});
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   const saveHandlerRef = useRef<() => Promise<boolean>>(async () => false);
@@ -108,6 +128,13 @@ export function GoogleSheetEditor({
     registerSaveHandler(() => saveHandlerRef.current());
     return () => registerSaveHandler(null);
   }, [registerSaveHandler]);
+
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    if (activeTabIdx > tabs.length - 1) {
+      setActiveTabIdx(tabs.length - 1);
+    }
+  }, [tabs.length, activeTabIdx]);
 
   useEffect(() => {
     const nextKey = `${activeTab.title}::${JSON.stringify(activeTab.rows)}`;
@@ -147,6 +174,107 @@ export function GoogleSheetEditor({
     if (grid.length <= 1) return;
     setGrid((prev) => prev.slice(0, -1));
     setDirty(true);
+  };
+
+  const focusCell = (r: number, c: number) => {
+    if (r < 0 || r >= grid.length || c < 0 || c >= colCount) return;
+    setSelectedCell({ r, c });
+    cellRefs.current[`${r}:${c}`]?.focus?.();
+  };
+
+  const handleCellKeyDown = (event: unknown, r: number, c: number) => {
+    const keyEvent = event as {
+      key?: string;
+      shiftKey?: boolean;
+      preventDefault?: () => void;
+    } | null;
+    const key = keyEvent?.key;
+    if (key === "Tab") {
+      keyEvent?.preventDefault?.();
+      focusCell(r, c + (keyEvent?.shiftKey ? -1 : 1));
+    } else if (key === "Enter") {
+      keyEvent?.preventDefault?.();
+      focusCell(r + (keyEvent?.shiftKey ? -1 : 1), c);
+    }
+  };
+
+  const openTabDialog = (mode: "add" | "rename") => {
+    if (!onTabAction || tabBusy) return;
+    setTabDialog({
+      mode,
+      value: mode === "rename" ? activeTab.title : "",
+    });
+  };
+
+  const submitTabDialog = async () => {
+    if (!tabDialog || !onTabAction || tabBusy) return;
+    const title = tabDialog.value.trim();
+    if (!title) {
+      toast.error(t.sheetTabTitlePlaceholder);
+      return;
+    }
+    const mode = tabDialog.mode;
+    setTabBusy(true);
+    try {
+      await onTabAction({
+        action: mode,
+        sheetId: mode === "rename" ? activeTab.sheetId : undefined,
+        title,
+      });
+      setTabDialog(null);
+      toast.show(mode === "add" ? t.sheetTabAdded : t.sheetTabRenamed, {
+        variant: "success",
+      });
+      if (mode === "add") {
+        setActiveTabIdx(tabs.length);
+      }
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.sheetTabActionFailed));
+    } finally {
+      setTabBusy(false);
+    }
+  };
+
+  const confirmDeleteTab = async () => {
+    if (!onTabAction || tabBusy || tabs.length <= 1) return;
+    setTabBusy(true);
+    try {
+      await onTabAction({ action: "delete", sheetId: activeTab.sheetId });
+      setDeleteTabConfirmOpen(false);
+      toast.show(t.sheetTabDeleted, { variant: "success" });
+      setActiveTabIdx(Math.max(0, Math.min(activeTabIdx, tabs.length - 2)));
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.sheetTabActionFailed));
+    } finally {
+      setTabBusy(false);
+    }
+  };
+
+  const confirmImportCsv = () => {
+    const parsed = parseCsvText(csvImportText);
+    if (parsed.length === 0) {
+      toast.error(t.sheetCsvImportFailed);
+      return;
+    }
+    setGrid(normalizeGrid(parsed));
+    setSelectedCell({ r: 0, c: 0 });
+    setDirty(true);
+    setCsvImportOpen(false);
+    setCsvImportText("");
+  };
+
+  const exportCsv = async () => {
+    const csv = serializeCsvRows(trimGridForSave(grid));
+    const fileName = `${activeTab.title || "Sheet"}.csv`;
+    if (downloadTextFile(fileName, "text/csv;charset=utf-8", csv)) {
+      toast.show(t.sheetCsvExportSuccess, { variant: "success" });
+      return;
+    }
+    if (await copyToClipboard(csv)) {
+      toast.show(t.sheetCsvCopied, { variant: "success" });
+      return;
+    }
+    toast.error(t.sheetCsvExportFailed);
   };
 
   const sheetGreen = g.sheetsGreen;
@@ -293,6 +421,40 @@ export function GoogleSheetEditor({
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              disabled={!sheetsApiEnabled}
+              onPress={() => setCsvImportOpen(true)}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 5,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: g.border,
+                backgroundColor: g.headerBg,
+                opacity: sheetsApiEnabled ? 1 : 0.5,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+                {t.sheetImportCsv}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void exportCsv()}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 5,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: g.border,
+                backgroundColor: g.headerBg,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+                {t.sheetExportCsv}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               disabled={!dirty || saving}
               onPress={() => void saveHandlerRef.current()}
               style={{
@@ -422,11 +584,21 @@ export function GoogleSheetEditor({
                           backgroundColor: isHeaderRow ? g.canvasBg : g.paperBg,
                         }}
                       >
-                        <TextInput
+                        <CellTextInput
                           value={val}
                           editable={sheetsApiEnabled}
+                          ref={(node: unknown) => {
+                            cellRefs.current[`${rIdx}:${cIdx}`] = node as
+                              | { focus?: () => void }
+                              | null;
+                          }}
+                          onKeyDown={
+                            Platform.OS === "web"
+                              ? (event: unknown) => handleCellKeyDown(event, rIdx, cIdx)
+                              : undefined
+                          }
                           onFocus={() => setSelectedCell({ r: rIdx, c: cIdx })}
-                          onChangeText={(txt) => updateCell(rIdx, cIdx, txt)}
+                          onChangeText={(txt: string) => updateCell(rIdx, cIdx, txt)}
                           style={{
                             fontSize: 12.5,
                             fontWeight: isHeaderRow ? "700" : "400",
@@ -487,10 +659,317 @@ export function GoogleSheetEditor({
             </Pressable>
           );
         })}
+        <Pressable
+          accessibilityRole="button"
+          disabled={!onTabAction || tabBusy}
+          onPress={() => openTabDialog("add")}
+          style={{
+            paddingHorizontal: 9,
+            paddingVertical: 4,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.headerBg,
+            opacity: !onTabAction || tabBusy ? 0.5 : 1,
+          }}
+        >
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: sheetGreen }}>
+            {t.sheetTabAdd}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!onTabAction || tabBusy}
+          onPress={() => openTabDialog("rename")}
+          style={{
+            paddingHorizontal: 9,
+            paddingVertical: 4,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.headerBg,
+            opacity: !onTabAction || tabBusy ? 0.5 : 1,
+          }}
+        >
+          <Text style={{ fontSize: 11.5, color: g.textPrimary }}>{t.sheetTabRename}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!onTabAction || tabBusy || tabs.length <= 1}
+          onPress={() => setDeleteTabConfirmOpen(true)}
+          style={{
+            paddingHorizontal: 9,
+            paddingVertical: 4,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.headerBg,
+            opacity: !onTabAction || tabBusy || tabs.length <= 1 ? 0.5 : 1,
+          }}
+        >
+          <Text style={{ fontSize: 11.5, color: g.googleRed }}>{t.sheetTabDelete}</Text>
+        </Pressable>
         <Text style={{ marginLeft: "auto", fontSize: 11, color: g.textSecondary }}>
           {grid.length} {t.sheetSummaryRows} × {colCount} {t.sheetSummaryCols}{dirty ? t.sheetSummaryDirty : ""}
         </Text>
       </View>
+
+      {tabDialog ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 95,
+            backgroundColor: "rgba(0,0,0,0.28)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 360,
+              borderRadius: 16,
+              backgroundColor: g.paperBg,
+              padding: 20,
+              gap: 12,
+              ...(Platform.OS === "web"
+                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+                : { elevation: 10 }),
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: "500", color: g.textPrimary }}>
+              {tabDialog.mode === "add" ? t.sheetTabAddTitle : t.sheetTabRenameTitle}
+            </Text>
+            <TextInput
+              value={tabDialog.value}
+              onChangeText={(value) =>
+                setTabDialog((prev) => (prev ? { ...prev, value } : prev))
+              }
+              placeholder={t.sheetTabTitlePlaceholder}
+              placeholderTextColor={g.textSecondary}
+              style={{
+                borderWidth: 1,
+                borderColor: g.border,
+                borderRadius: 10,
+                backgroundColor: g.inputBg,
+                color: g.textPrimary,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 12.5,
+              }}
+            />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setTabDialog(null)}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  borderWidth: 1,
+                  borderColor: g.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!tabDialog.value.trim() || tabBusy}
+                onPress={() => void submitTabDialog()}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  backgroundColor: sheetGreen,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: !tabDialog.value.trim() || tabBusy ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
+                  {tabBusy ? t.commonSaving : t.commonSave}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {deleteTabConfirmOpen ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 95,
+            backgroundColor: "rgba(0,0,0,0.28)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 360,
+              borderRadius: 16,
+              backgroundColor: g.paperBg,
+              padding: 20,
+              gap: 12,
+              ...(Platform.OS === "web"
+                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+                : { elevation: 10 }),
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
+              {t.sheetTabDeleteConfirmTitle}
+            </Text>
+            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+              {t.sheetTabDeleteConfirmDesc}
+            </Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setDeleteTabConfirmOpen(false)}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  borderWidth: 1,
+                  borderColor: g.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={tabBusy}
+                onPress={() => void confirmDeleteTab()}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  backgroundColor: g.googleRed,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: tabBusy ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
+                  {t.sheetTabDeleteConfirmAction}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {csvImportOpen ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 95,
+            backgroundColor: "rgba(0,0,0,0.28)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 460,
+              borderRadius: 16,
+              backgroundColor: g.paperBg,
+              padding: 20,
+              gap: 12,
+              ...(Platform.OS === "web"
+                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+                : { elevation: 10 }),
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
+              {t.sheetCsvImportTitle}
+            </Text>
+            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+              {t.sheetCsvImportDesc}
+            </Text>
+            <TextInput
+              value={csvImportText}
+              onChangeText={setCsvImportText}
+              multiline
+              placeholder={t.sheetCsvImportPlaceholder}
+              placeholderTextColor={g.textSecondary}
+              style={{
+                minHeight: 140,
+                fontSize: 12,
+                lineHeight: 18,
+                color: g.textPrimary,
+                backgroundColor: g.inputBg,
+                borderWidth: 1,
+                borderColor: g.border,
+                borderRadius: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                textAlignVertical: "top",
+              }}
+            />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setCsvImportOpen(false);
+                  setCsvImportText("");
+                }}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  borderWidth: 1,
+                  borderColor: g.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!csvImportText.trim()}
+                onPress={confirmImportCsv}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 14,
+                  borderRadius: 17,
+                  backgroundColor: sheetGreen,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: !csvImportText.trim() ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
+                  {t.sheetCsvImportConfirm}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

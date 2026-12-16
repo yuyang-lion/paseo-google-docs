@@ -256,6 +256,53 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
     },
   });
 
+  const driveShare = defineAgentTool({
+    name: "google_drive_share",
+    title: "Manage Google Drive Sharing Permissions",
+    description:
+      "List, add, or remove sharing permissions on a Google Drive file or folder. Use action=list to inspect permissions, action=add to grant access (type=user requires emailAddress; type=anyone shares by link), or action=remove with permissionId.",
+    input: z.object({
+      fileId: z.string().min(1).describe("Google Drive file ID or URL."),
+      action: z.enum(["list", "add", "remove"]).describe("Permission action to perform."),
+      emailAddress: z
+        .string()
+        .optional()
+        .describe("Email address when type is user and action is add."),
+      role: z
+        .enum(["reader", "commenter", "writer"])
+        .optional()
+        .describe("Permission role for action=add (default: reader)."),
+      type: z
+        .enum(["user", "anyone"])
+        .optional()
+        .describe("Permission type for action=add (default: user when emailAddress is provided, otherwise anyone)."),
+      permissionId: z
+        .string()
+        .optional()
+        .describe("Permission ID required for action=remove."),
+    }),
+    async execute({ fileId, action, emailAddress, role, type, permissionId }) {
+      try {
+        let res: unknown;
+        if (action === "list") {
+          res = await api.listPermissions(fileId);
+        } else if (action === "add") {
+          res = await api.createPermission({
+            fileId,
+            type: type ?? (emailAddress ? "user" : "anyone"),
+            role: role ?? "reader",
+            emailAddress,
+          });
+        } else {
+          res = await api.deletePermission(fileId, permissionId ?? "");
+        }
+        return { text: JSON.stringify(res, null, 2), structuredContent: res };
+      } catch (error) {
+        return { isError: true, text: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  });
+
   return [
     listDocs,
     readDoc,
@@ -267,5 +314,6 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
     commentAdd,
     saveSlides,
     addSlide,
+    driveShare,
   ];
 }

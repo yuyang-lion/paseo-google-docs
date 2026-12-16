@@ -93,6 +93,12 @@ describe("bilingual rendering for all GDocsErrorCode", () => {
       "ERR_UPLOAD_NAME_REQUIRED",
       "ERR_MOVE_INVALID_TARGET",
       "ERR_SLIDE_DELETE_LAST",
+      "ERR_SHARE_EMAIL_REQUIRED",
+      "ERR_PERMISSION_ID_REQUIRED",
+      "ERR_EXPORT_TOO_LARGE",
+      "ERR_EXPORT_UNSUPPORTED",
+      "ERR_SHEET_TAB_TITLE_REQUIRED",
+      "ERR_SHEET_DELETE_LAST",
     ];
     for (const code of newCodes) {
       expect(ALL_CODES).toContain(code);

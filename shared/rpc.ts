@@ -18,6 +18,7 @@ export const creatableKindSchema = z.enum(["doc", "sheet", "slide", "markdown"])
 export type CreatableFileKind = z.infer<typeof creatableKindSchema>;
 
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const EXPORT_MAX_BYTES = 10 * 1024 * 1024;
 
 export const driveFileSchema = z.object({
   id: z.string(),
@@ -38,6 +39,19 @@ export const driveFileSchema = z.object({
 });
 
 export type DriveFile = z.infer<typeof driveFileSchema>;
+
+export const drivePermissionRoleSchema = z.enum(["reader", "commenter", "writer"]);
+export type DrivePermissionRole = z.infer<typeof drivePermissionRoleSchema>;
+
+export const drivePermissionSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  role: z.string(),
+  emailAddress: z.string().nullable(),
+  displayName: z.string().nullable(),
+});
+
+export type DrivePermission = z.infer<typeof drivePermissionSchema>;
 
 export const sheetTabSchema = z.object({
   title: z.string(),
@@ -232,6 +246,23 @@ export const saveSheetRpc = defineRpc({
   }),
 });
 
+export const sheetTabActionRpc = defineRpc({
+  name: "gdocs.sheet-tab-action",
+  input: z.object({
+    documentId: z.string().min(1),
+    action: z.enum(["add", "rename", "delete"]),
+    sheetId: z.number().optional(),
+    title: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    action: z.enum(["add", "rename", "delete"]),
+    sheetId: z.number().nullable(),
+    title: z.string().nullable(),
+    savedAt: z.string(),
+  }),
+});
+
 export const createDocRpc = defineRpc({
   name: "gdocs.create",
   input: z.object({
@@ -391,11 +422,47 @@ export const moveFileRpc = defineRpc({
   output: driveFileSchema,
 });
 
+export const permissionsListRpc = defineRpc({
+  name: "gdocs.permissions-list",
+  input: z.object({
+    fileId: z.string().min(1),
+  }),
+  output: z.object({
+    fileId: z.string(),
+    permissions: z.array(drivePermissionSchema),
+  }),
+});
+
+export const permissionCreateRpc = defineRpc({
+  name: "gdocs.permission-create",
+  input: z.object({
+    fileId: z.string().min(1),
+    type: z.enum(["user", "anyone"]),
+    role: drivePermissionRoleSchema,
+    emailAddress: z.string().optional(),
+    sendNotificationEmail: z.boolean().optional(),
+  }),
+  output: drivePermissionSchema,
+});
+
+export const permissionDeleteRpc = defineRpc({
+  name: "gdocs.permission-delete",
+  input: z.object({
+    fileId: z.string().min(1),
+    permissionId: z.string().min(1),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    fileId: z.string(),
+    permissionId: z.string(),
+  }),
+});
+
 export const fileActionRpc = defineRpc({
   name: "gdocs.file-action",
   input: z.object({
     fileId: z.string().min(1),
-    action: z.enum(["rename", "star", "unstar", "trash", "restore"]),
+    action: z.enum(["rename", "star", "unstar", "trash", "restore", "copy", "delete_forever"]),
     name: z.string().optional(),
   }),
   output: driveFileSchema,
@@ -484,6 +551,32 @@ export const previewFileRpc = defineRpc({
     dataUrl: z.string().nullable(),
     textContent: z.string().nullable(),
     tooLarge: z.boolean(),
+  }),
+});
+
+export const exportFormatSchema = z.enum([
+  "pdf",
+  "docx",
+  "md",
+  "xlsx",
+  "csv",
+  "pptx",
+  "raw",
+]);
+export type ExportFormat = z.infer<typeof exportFormatSchema>;
+
+export const exportFileRpc = defineRpc({
+  name: "gdocs.export-file",
+  input: z.object({
+    documentId: z.string().min(1),
+    format: exportFormatSchema,
+  }),
+  output: z.object({
+    documentId: z.string(),
+    fileName: z.string(),
+    mimeType: z.string(),
+    base64Data: z.string(),
+    size: z.number().int(),
   }),
 });
 

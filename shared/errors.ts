@@ -32,7 +32,13 @@ export type GDocsErrorCode =
   | "ERR_UPLOAD_TOO_LARGE"
   | "ERR_UPLOAD_NAME_REQUIRED"
   | "ERR_MOVE_INVALID_TARGET"
-  | "ERR_SLIDE_DELETE_LAST";
+  | "ERR_SLIDE_DELETE_LAST"
+  | "ERR_SHARE_EMAIL_REQUIRED"
+  | "ERR_PERMISSION_ID_REQUIRED"
+  | "ERR_EXPORT_TOO_LARGE"
+  | "ERR_EXPORT_UNSUPPORTED"
+  | "ERR_SHEET_TAB_TITLE_REQUIRED"
+  | "ERR_SHEET_DELETE_LAST";
 
 export type GDocsErrorParams = Record<string, string | number | boolean | null>;
 
@@ -92,6 +98,12 @@ export const GDOCS_ERROR_FALLBACKS: Record<GDocsErrorCode, string> = {
   ERR_UPLOAD_NAME_REQUIRED: "File name is required for upload.",
   ERR_MOVE_INVALID_TARGET: "Cannot move a file or folder into itself.",
   ERR_SLIDE_DELETE_LAST: "A presentation must keep at least one slide.",
+  ERR_SHARE_EMAIL_REQUIRED: "Email address is required when sharing with a specific user.",
+  ERR_PERMISSION_ID_REQUIRED: "permissionId is required.",
+  ERR_EXPORT_TOO_LARGE: "Exported file exceeds the 10 MB size limit.",
+  ERR_EXPORT_UNSUPPORTED: "This file type cannot be exported in the selected format.",
+  ERR_SHEET_TAB_TITLE_REQUIRED: "Worksheet name is required.",
+  ERR_SHEET_DELETE_LAST: "A spreadsheet must keep at least one worksheet.",
 };
 
 const CODED_ERROR_PATTERN = /^\[GDOCS_ERR:([A-Z0-9_]+)(?:\|([^\]]*))?\]\s*([\s\S]*)$/;

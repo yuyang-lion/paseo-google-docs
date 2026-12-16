@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **产品名称** | `paseo-google-docs`（Google Docs & Drive for Paseo） |
-| **当前版本** | `v0.0.4`（协作闭环 × AI 深度联动：富文本无损追加 / 评论完整读写 / Drive 分页排序上传移动 / 10 个 Agent 工具） |
+| **当前版本** | `v0.0.5`（企业级文件流转 × 表格进阶 × 架构瘦身：共享权限 / 多格式导出 / 副本与永久删除 / Sheets Tab 管理与 CSV / 11 个 Agent 工具） |
 | **发布目标** | `https://github.com/yuyang-lion/paseo-google-docs` & 上架 `plugins.paseo.sh` |
 | **软件架构师** | Neon（架构设计、PRD/SPEC/原型/手册与代码审核） |
 | **研发工程师** | DeepSeek 4.1（编码实现与单元测试） |
@@ -13,7 +13,7 @@
 
 ## 1. 产品定位与核心价值
 
-为 Paseo 用户在工作区右侧面板提供一套 **安全合规、原生 Google Workspace Material 3 质感、全端兼容** 的 Google Drive 与文档协作工作台，同时通过内置 10 个 Agent 工具让左侧 AI Agent 与右侧人工编辑共享同一份云端文档。
+为 Paseo 用户在工作区右侧面板提供一套 **安全合规、原生 Google Workspace Material 3 质感、全端兼容** 的 Google Drive 与文档协作工作台，同时通过内置 11 个 Agent 工具让左侧 AI Agent 与右侧人工编辑共享同一份云端文档。
 
 ### 核心设计原则
 1. **Google 官方安全合规（RFC 8252）**：不绕过 Google 内嵌 WebView 登录限制，采用系统浏览器 OAuth 2.0 + `127.0.0.1` 回环 + PKCE `S256` + `state` CSRF 校验；同时支持 Service Account JSON（团队共享/无头服务器）。
@@ -39,18 +39,18 @@ flowchart LR
 
 ---
 
-## 3. 功能需求清单（v0.0.4 全量实现）
+## 3. 功能需求清单（v0.0.5 全量实现）
 
 | 编号 | 模块 | 功能说明 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **FR-01** | 登录认证 | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语「✓ 登录成功」与失败回调页，首次无配置提供 3 步极简引导与 GCP 直达链接；支持远程服务端手动粘贴回调 URL 与可选固定端口 SSH 转发。 | ✅ 已完成 |
 | **FR-02** | 会话、自愈与体检 | Refresh Token 落盘（`0600`），OAuth 优先级高于 Service Account；退出态 `.signed-out` 持久化防重启复登；遇到 `invalid_grant` 自动清理失效 Token；内置 Drive/Docs/Sheets/Slides 四大 API 一键体检与 GCP 开启直达链接。 | ✅ 已完成 |
-| **FR-03** | Google Drive | Material 3 浅灰蓝壳层 `#F8FAFD` + 纯白圆角画布 `#FFFFFF` + 官方矢量 SVG 图标；支持 5 大视图、面包屑钻取、全文搜索、全类型文件可见与筛选（Docs/Sheets/Slides/MD/PDF/图片/Office/其他）、按修改时间/名称/大小排序与分页加载更多、列表/网格切换、真实存储配额、本地上传（10 MB）、移动到目录、复制链接、新建/重命名/星标/回收站/还原。 | ✅ 已完成 |
-| **FR-04** | Word & MD 编辑器 | `#F9FBFD` 画布 + 居中 A4 白纸阴影卡片 + `#EDF2FA` 圆角排版工具栏 + Markdown 样式写回 + 富文本防误覆盖保护与无损「安全追加」 + 乐观锁冲突解决 + Paseo Tab 脏状态 & 7 天本地草稿自动恢复 + 评论抽屉完整读写（新建/回复/标记解决/重开）+ 4 种视图模式 + 一键「复制给 Agent」。 | ✅ 已完成 |
-| **FR-05** | Excel 编辑器 | Google Sheets 绿色 `#0F9D58` 电子表格网格编辑器（`A/B/C` 列头、行号、`fx` 公式栏、行列增删、多 Sheet 标签切换、Sheets API v4 原地写回、统一 `Cmd/Ctrl+S` 与「保存并离开」）。 | ✅ 已完成 |
-| **FR-06** | PPT 编辑器 | Google Slides 琥珀黄 `#F4B400` 幻灯片工作台：左侧 16:9 缩略图胶片栏 + 中央 16:9 演示舞台 + 可编辑演讲者备注写回 + 放映预览模式 + 新建/保存/删除（末页保护）/上下调整页序 + 统一 `Cmd/Ctrl+S` 与「保存并离开」。 | ✅ 已完成 |
-| **FR-07** | 文件安全预览 | 面板内只读预览 PDF（Web Blob URL iframe）、图片（仅 `<img>` 防 SVG 脚本，支持适应窗口与缩放）及纯文本/代码文件，超限自动拦截并展示文件元信息与外部打开入口。 | ✅ 已完成 |
-| **FR-08** | AI Agent 工具 | 交互式 Paseo Agent 自动挂载 10 个工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_sheets_save`、`google_slides_save`、`google_slides_add`（可在设置页开关）。 | ✅ 已完成 |
+| **FR-03** | Google Drive | Material 3 浅灰蓝壳层 `#F8FAFD` + 纯白圆角画布 `#FFFFFF` + 官方矢量 SVG 图标；支持 5 大视图、面包屑钻取、全文搜索、全类型文件可见与筛选、按修改时间/名称/大小排序与分页加载更多、列表/网格切换、真实存储配额、本地上传（10 MB）、移动到目录、创建副本、共享权限管理（邀请/公开链接/移除）、复制链接、新建/重命名/星标/回收站/还原/永久删除（二次确认）。 | ✅ 已完成 |
+| **FR-04** | Word & MD 编辑器 | `#F9FBFD` 画布 + 居中 A4 白纸阴影卡片 + `#EDF2FA` 圆角排版工具栏 + Markdown 样式写回 + 富文本防误覆盖保护与无损「安全追加」 + 乐观锁冲突解决 + Paseo Tab 脏状态 & 7 天本地草稿自动恢复 + 评论抽屉完整读写（新建/回复/标记解决/重开）+ 多格式导出（PDF/DOCX/MD）+ 共享弹窗 + 4 种视图模式 + 一键「复制给 Agent」。 | ✅ 已完成 |
+| **FR-05** | Excel 编辑器 | Google Sheets 绿色 `#0F9D58` 电子表格网格编辑器（`A/B/C` 列头、行号、`fx` 公式栏、行列增删、工作表 Tab 新建/重命名/删除末页保护、CSV/TSV 粘贴导入与 CSV 导出、Web 端 `Tab`/`Enter` 键盘网格导航、Sheets API v4 原地写回、多格式导出 XLSX/CSV/PDF、统一 `Cmd/Ctrl+S` 与「保存并离开」）。 | ✅ 已完成 |
+| **FR-06** | PPT 编辑器 | Google Slides 琥珀黄 `#F4B400` 幻灯片工作台：左侧 16:9 缩略图胶片栏 + 中央 16:9 演示舞台 + 可编辑演讲者备注写回 + 放映预览模式 + 新建/保存/删除（末页保护）/上下调整页序 + 导出 PDF/PPTX + 统一 `Cmd/Ctrl+S` 与「保存并离开」。 | ✅ 已完成 |
+| **FR-07** | 文件安全预览与下载 | 面板内只读预览 PDF（Web Blob URL iframe）、图片（仅 `<img>` 防 SVG 脚本，支持适应窗口与缩放）及纯文本/代码文件，支持原文件一键下载与超限（10 MB）元信息保护。 | ✅ 已完成 |
+| **FR-08** | AI Agent 工具 | 交互式 Paseo Agent 自动挂载 11 个工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share`（可在设置页开关）。 | ✅ 已完成 |
 | **FR-09** | 全链路双语 | 全量中英双语（`auto` / `zh-CN` / `en`），前后端统一 `[GDOCS_ERR:<CODE>|<JSON>]` 错误码协议本地化渲染，服务端零硬编码中文报错。 | ✅ 已完成 |
 
 ---

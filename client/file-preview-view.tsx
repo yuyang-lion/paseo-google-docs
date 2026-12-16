@@ -11,13 +11,13 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { previewFileRpc, type DriveFile } from "../shared/rpc";
+import { exportFileRpc, previewFileRpc, type DriveFile } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
 import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
-import { copyToClipboard, isWebPlatform, openExternal } from "./web";
+import { copyToClipboard, downloadBase64File, isWebPlatform, openExternal } from "./web";
 
 const domEl = createElement as unknown as (
   tag: string,
@@ -73,7 +73,9 @@ export function FilePreviewView({
   );
   const t = useMemo(() => getStrings(locale), [locale]);
   const preview = useRpc(previewFileRpc);
+  const exportFile = useRpc(exportFileRpc);
 
+  const [exporting, setExporting] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -153,6 +155,24 @@ export function FilePreviewView({
     alignItems: "center" as const,
     justifyContent: "center" as const,
   };
+
+  async function handleExport() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const res = await exportFile({ documentId: file.id, format: "raw" });
+      const ok = downloadBase64File(res.fileName, res.mimeType, res.base64Data);
+      if (ok) {
+        toast.show(t.exportSuccess, { variant: "success" });
+      } else {
+        toast.error(t.exportFailed);
+      }
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.exportFailed));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function handleCopyForAgent() {
     const title = data?.title || file.name;
@@ -494,6 +514,16 @@ export function FilePreviewView({
         <Text style={{ fontSize: 11.5, color: g.textSecondary }}>
           {formatBytes(data?.size ?? file.size)}
         </Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={exporting}
+          onPress={() => void handleExport()}
+          style={{ ...headerBtnStyle, opacity: exporting ? 0.5 : 1 }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {exporting ? t.exportDownloading : t.exportDownload}
+          </Text>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           onPress={() => void handleCopyForAgent()}

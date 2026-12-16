@@ -426,3 +426,96 @@ export function MoveFileModal({
     </View>
   );
 }
+
+export function DeleteForeverModal({
+  file,
+  g,
+  t,
+  deleting,
+  onCancel,
+  onConfirm,
+}: {
+  file: DriveFile | null;
+  g: GooglePalette;
+  t: Strings;
+  deleting: boolean;
+  onCancel(): void;
+  onConfirm(): void;
+}) {
+  if (!file) return null;
+  return (
+    <View
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 92,
+        backgroundColor: "rgba(0,0,0,0.28)",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 20,
+      }}
+    >
+      <View
+        style={{
+          width: "100%",
+          maxWidth: 380,
+          borderRadius: 16,
+          backgroundColor: g.paperBg,
+          padding: 20,
+          gap: 12,
+          ...(Platform.OS === "web"
+            ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+            : { elevation: 10 }),
+        }}
+      >
+        <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
+          {t.browserDeleteForeverTitle}
+        </Text>
+        <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+          {t.browserDeleteForeverDesc}
+        </Text>
+        <Text numberOfLines={2} style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+          {file.name}
+        </Text>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onCancel}
+            style={{
+              height: 34,
+              paddingHorizontal: 14,
+              borderRadius: 17,
+              borderWidth: 1,
+              borderColor: g.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={deleting}
+            onPress={onConfirm}
+            style={{
+              height: 34,
+              paddingHorizontal: 14,
+              borderRadius: 17,
+              backgroundColor: g.googleRed,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: deleting ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
+              {t.browserDeleteForeverAction}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}

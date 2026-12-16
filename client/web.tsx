@@ -128,3 +128,109 @@ export function GoogleNativeIframe({
     }),
   );
 }
+
+export function downloadBase64File(
+  fileName: string,
+  mimeType: string,
+  base64Data: string,
+): boolean {
+  if (Platform.OS !== "web") return false;
+  const globals = globalThis as unknown as {
+    atob?: (value: string) => string;
+    Blob?: new (parts: unknown[], options?: { type?: string }) => unknown;
+    URL?: {
+      createObjectURL(blob: unknown): string;
+      revokeObjectURL(url: string): void;
+    };
+  };
+  try {
+    if (!globals.atob || !globals.Blob || !globals.URL) return false;
+    const binary = globals.atob(base64Data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const blob = new globals.Blob([bytes], {
+      type: mimeType || "application/octet-stream",
+    });
+    const url = globals.URL.createObjectURL(blob);
+    const ok = triggerAnchorDownload(fileName, url);
+    scheduleRevokeObjectUrl(globals.URL, url);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function downloadTextFile(
+  fileName: string,
+  mimeType: string,
+  content: string,
+): boolean {
+  if (Platform.OS !== "web") return false;
+  const globals = globalThis as unknown as {
+    Blob?: new (parts: unknown[], options?: { type?: string }) => unknown;
+    URL?: {
+      createObjectURL(blob: unknown): string;
+      revokeObjectURL(url: string): void;
+    };
+  };
+  try {
+    if (!globals.Blob || !globals.URL) return false;
+    const blob = new globals.Blob([content], {
+      type: mimeType || "text/plain;charset=utf-8",
+    });
+    const url = globals.URL.createObjectURL(blob);
+    const ok = triggerAnchorDownload(fileName, url);
+    scheduleRevokeObjectUrl(globals.URL, url);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function scheduleRevokeObjectUrl(
+  urlApi: { revokeObjectURL(url: string): void },
+  url: string,
+): void {
+  const revoke = () => {
+    try {
+      urlApi.revokeObjectURL(url);
+    } catch {
+      // ignore revoke failures
+    }
+  };
+  if (typeof setTimeout === "function") {
+    setTimeout(revoke, 1000);
+  } else {
+    revoke();
+  }
+}
+
+function triggerAnchorDownload(fileName: string, url: string): boolean {
+  const globals = globalThis as unknown as {
+    document?: {
+      createElement(tag: string): {
+        href?: string;
+        download?: string;
+        style?: Record<string, string>;
+        click?(): void;
+      };
+      body?: { appendChild(node: unknown): void; removeChild(node: unknown): void };
+    };
+  };
+  const doc = globals.document;
+  if (!doc || typeof doc.createElement !== "function") return false;
+  try {
+    const anchor = doc.createElement("a");
+    anchor.href = url;
+    anchor.download = fileName;
+    if (anchor.style) anchor.style.display = "none";
+    doc.body?.appendChild(anchor);
+    anchor.click?.();
+    doc.body?.removeChild(anchor);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -6,20 +6,27 @@ import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from
 import {
   addSlideRpc,
   appendDocRpc,
-  commentsRpc,
-  createCommentRpc,
   deleteSlideRpc,
+  exportFileRpc,
   readDocRpc,
   reorderSlideRpc,
-  replyCommentRpc,
   saveDocRpc,
   saveSheetRpc,
   saveSlideRpc,
+  sheetTabActionRpc,
   type DriveFile,
+  type ExportFormat,
   type FileKind,
 } from "../shared/rpc";
 import { hasErrorCode } from "../shared/errors";
 import { pluginSettings } from "../shared/settings";
+import { DocCommentsDrawer } from "./doc-comments-drawer";
+import {
+  AppendModal,
+  ConflictModal,
+  LeaveConfirmModal,
+  RichConfirmModal,
+} from "./doc-editor-modals";
 import { applyDocFormatSnippet, type DocFormatAction, type DocSelection } from "./doc-format";
 import {
   clearDraft,
@@ -32,9 +39,10 @@ import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { MarkdownPreview } from "./markdown-preview";
+import { ShareModal } from "./share-modal";
 import { GoogleSheetEditor } from "./sheet-editor";
 import { SlideEditor } from "./slide-editor";
-import { GoogleNativeIframe, copyToClipboard, openExternal } from "./web";
+import { GoogleNativeIframe, copyToClipboard, downloadBase64File, openExternal } from "./web";
 
 declare const window:
   | {
@@ -58,20 +66,6 @@ function formatDraftClock(savedAt: number): string {
     return `${hh}:${mi}`;
   } catch {
     return "";
-  }
-}
-
-function formatCommentTime(iso: string | null): string {
-  if (!iso) return "";
-  try {
-    const d = new Date(iso);
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mi = String(d.getMinutes()).padStart(2, "0");
-    return `${mm}-${dd} ${hh}:${mi}`;
-  } catch {
-    return iso.slice(0, 16);
   }
 }
 
@@ -109,9 +103,8 @@ export function GoogleDocEditorView({
   const deleteSlide = useRpc(deleteSlideRpc);
   const reorderSlide = useRpc(reorderSlideRpc);
   const appendDoc = useRpc(appendDocRpc);
-  const getComments = useRpc(commentsRpc);
-  const createComment = useRpc(createCommentRpc);
-  const replyComment = useRpc(replyCommentRpc);
+  const sheetTabAction = useRpc(sheetTabActionRpc);
+  const exportFile = useRpc(exportFileRpc);
 
   const [titleDraft, setTitleDraft] = useState(file.name);
   const [titleFocused, setTitleFocused] = useState(false);
@@ -127,11 +120,12 @@ export function GoogleDocEditorView({
   const [conflictOpen, setConflictOpen] = useState(false);
   const [viewMode, setViewMode] = useState<PaperViewMode>("paper");
   const [showComments, setShowComments] = useState(false);
-  const [newCommentText, setNewCommentText] = useState("");
-  const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [commentCount, setCommentCount] = useState(0);
   const [appendOpen, setAppendOpen] = useState(false);
   const [appendText, setAppendText] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const loadedKeyRef = useRef<string | null>(null);
   const onTitleChangeRef = useRef(onTitleChange);
   onTitleChangeRef.current = onTitleChange;
@@ -159,12 +153,6 @@ export function GoogleDocEditorView({
   const docQuery = useQuery({
     queryKey: ["paseo-gdocs", "read", file.id],
     queryFn: () => readDoc({ documentId: file.id }),
-  });
-
-  const commentsQuery = useQuery({
-    queryKey: ["paseo-gdocs", "comments", file.id],
-    queryFn: () => getComments({ documentId: file.id }),
-    enabled: showComments,
   });
 
   const data = docQuery.data;
@@ -404,58 +392,6 @@ export function GoogleDocEditorView({
     },
   });
 
-  const createCommentMutation = useMutation({
-    mutationFn: (input: { content: string; quotedText?: string }) =>
-      createComment({
-        documentId: file.id,
-        content: input.content,
-        quotedText: input.quotedText,
-      }),
-    onSuccess: async () => {
-      setNewCommentText("");
-      toast.show(t.editorCommentPostSuccess, { variant: "success" });
-      await queryClient.invalidateQueries({
-        queryKey: ["paseo-gdocs", "comments", file.id],
-      });
-    },
-    onError: (err) => {
-      toast.error(formatServerError(err, t, t.editorCommentActionFailed));
-    },
-  });
-
-  const replyCommentMutation = useMutation({
-    mutationFn: (input: {
-      commentId: string;
-      content?: string;
-      action?: "resolve" | "reopen";
-    }) =>
-      replyComment({
-        documentId: file.id,
-        commentId: input.commentId,
-        content: input.content,
-        action: input.action,
-      }),
-    onSuccess: async (_res, variables) => {
-      if (variables.action === "resolve") {
-        toast.show(t.editorCommentResolveSuccess, { variant: "success" });
-      } else if (variables.action === "reopen") {
-        toast.show(t.editorCommentReopenSuccess, { variant: "success" });
-      } else {
-        toast.show(t.editorCommentReplySuccess, { variant: "success" });
-      }
-      if (!variables.action) {
-        setReplyDrafts((prev) => ({ ...prev, [variables.commentId]: "" }));
-        setReplyOpenId(null);
-      }
-      await queryClient.invalidateQueries({
-        queryKey: ["paseo-gdocs", "comments", file.id],
-      });
-    },
-    onError: (err) => {
-      toast.error(formatServerError(err, t, t.editorCommentActionFailed));
-    },
-  });
-
   async function handleCopyForAgent() {
     const title = titleDraft.trim() || data?.title || file.name;
     const kind = data?.fileKind ?? file.fileKind;
@@ -466,6 +402,45 @@ export function GoogleDocEditorView({
     } else {
       toast.error(t.copyForAgentFailed);
     }
+  }
+
+  const exportKind = data?.fileKind ?? file.fileKind;
+  const exportFormats: ExportFormat[] =
+    exportKind === "doc"
+      ? ["pdf", "docx", "md"]
+      : exportKind === "sheet"
+        ? ["xlsx", "csv", "pdf"]
+        : exportKind === "slide"
+          ? ["pdf", "pptx"]
+          : [];
+  const canPickExportFormat = exportFormats.length > 0;
+
+  async function handleExport(format: ExportFormat) {
+    if (exportingFormat) return;
+    setExportMenuOpen(false);
+    setExportingFormat(format);
+    try {
+      const res = await exportFile({ documentId: file.id, format });
+      const ok = downloadBase64File(res.fileName, res.mimeType, res.base64Data);
+      if (ok) {
+        toast.show(t.exportSuccess, { variant: "success" });
+      } else {
+        toast.error(t.exportFailed);
+      }
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.exportFailed));
+    } finally {
+      setExportingFormat(null);
+    }
+  }
+
+  function handleExportClick() {
+    if (exportingFormat) return;
+    if (canPickExportFormat) {
+      setExportMenuOpen((value) => !value);
+      return;
+    }
+    void handleExport("raw");
   }
 
   function performSave(opts?: { forceOverwriteRich?: boolean; ignoreRevision?: boolean }) {
@@ -507,6 +482,14 @@ export function GoogleDocEditorView({
   }, []);
 
   const externalUrl = data?.webViewLink || file.webViewLink;
+  const shareTargetFile: DriveFile = data
+    ? {
+        ...file,
+        name: data.title || file.name,
+        fileKind: data.fileKind,
+        webViewLink: externalUrl,
+      }
+    : file;
 
   function handleSave() {
     performSave();
@@ -830,7 +813,7 @@ export function GoogleDocEditorView({
             }}
           >
             {t.editorComments}
-            {commentsQuery.data?.comments.length ? ` (${commentsQuery.data.comments.length})` : ""}
+            {commentCount > 0 ? ` (${commentCount})` : ""}
           </Text>
         </Pressable>
 
@@ -846,6 +829,30 @@ export function GoogleDocEditorView({
 
         <Pressable
           accessibilityRole="button"
+          onPress={() => setShareOpen(true)}
+          style={headerBtnStyle}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {t.browserMenuShare}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={Boolean(exportingFormat)}
+          onPress={handleExportClick}
+          style={{
+            ...headerBtnStyle,
+            opacity: exportingFormat ? 0.5 : 1,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {exportingFormat ? t.exportDownloading : t.exportDownload}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
           onPress={() => void openExternal(externalUrl)}
           style={headerBtnStyle}
         >
@@ -854,6 +861,43 @@ export function GoogleDocEditorView({
           </Text>
         </Pressable>
       </View>
+
+      {exportMenuOpen && canPickExportFormat ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 48,
+            right: 12,
+            zIndex: 88,
+            width: 150,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.paperBg,
+            paddingVertical: 4,
+            ...(Platform.OS === "web"
+              ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+              : { elevation: 10 }),
+          }}
+        >
+          {exportFormats.map((format) => (
+            <Pressable
+              key={format}
+              accessibilityRole="button"
+              onPress={() => void handleExport(format)}
+              style={{
+                height: 34,
+                paddingHorizontal: 12,
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+                {format.toUpperCase()}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {pendingDraft && isInlineEditable ? (
         <View
@@ -1000,6 +1044,13 @@ export function GoogleDocEditorView({
                   saveSheetMutation.mutateAsync({ sheetTitle, rows })
                 }
                 onDirtyChange={setSheetDirty}
+                onTabAction={async (input) => {
+                  await sheetTabAction({ documentId: file.id, ...input });
+                  await queryClient.invalidateQueries({
+                    queryKey: ["paseo-gdocs", "read", file.id],
+                  });
+                  await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+                }}
                 registerSaveHandler={registerSheetSaveHandler}
               />
             </View>
@@ -1247,576 +1298,82 @@ export function GoogleDocEditorView({
         </View>
 
         {showComments ? (
-          <View
-            style={{
-              width: compact ? 280 : 300,
-              ...(compact
-                ? {
-                    position: "absolute" as const,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    zIndex: 25,
-                  }
-                : {}),
-              backgroundColor: g.paperBg,
-              borderLeftWidth: 1,
-              borderLeftColor: g.border,
-            }}
-          >
-            <View
-              style={{
-                height: 38,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingHorizontal: 12,
-                borderBottomWidth: 1,
-                borderBottomColor: g.border,
-              }}
-            >
-              <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
-                {t.editorComments}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setShowComments(false)}
-                style={{ padding: 4 }}
-              >
-                <Text style={{ fontSize: 14, color: g.textSecondary }}>×</Text>
-              </Pressable>
-            </View>
-            <View
-              style={{
-                padding: 12,
-                gap: 8,
-                borderBottomWidth: 1,
-                borderBottomColor: g.border,
-              }}
-            >
-              <TextInput
-                value={newCommentText}
-                onChangeText={setNewCommentText}
-                multiline
-                placeholder={t.editorCommentPlaceholder}
-                placeholderTextColor={g.textSecondary}
-                style={{
-                  minHeight: 56,
-                  fontSize: 12.5,
-                  lineHeight: 18,
-                  color: g.textPrimary,
-                  backgroundColor: g.inputBg,
-                  borderWidth: 1,
-                  borderColor: g.border,
-                  borderRadius: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 8,
-                  textAlignVertical: "top",
-                }}
-              />
-              <Pressable
-                accessibilityRole="button"
-                disabled={!newCommentText.trim() || createCommentMutation.isPending}
-                onPress={() =>
-                  createCommentMutation.mutate({ content: newCommentText })
-                }
-                style={{
-                  alignSelf: "flex-end",
-                  height: 30,
-                  paddingHorizontal: 12,
-                  borderRadius: 15,
-                  backgroundColor: accent.main,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity:
-                    !newCommentText.trim() || createCommentMutation.isPending ? 0.5 : 1,
-                }}
-              >
-                <Text style={{ fontSize: 11.5, fontWeight: "600", color: accentOn }}>
-                  {createCommentMutation.isPending
-                    ? t.editorCommentPosting
-                    : t.editorCommentPost}
-                </Text>
-              </Pressable>
-            </View>
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
-              {commentsQuery.isLoading ? (
-                <Text style={{ fontSize: 12, color: g.textSecondary }}>
-                  {t.editorCommentsLoading}
-                </Text>
-              ) : commentsQuery.isError ? (
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontSize: 12, color: g.googleRed }}>
-                    {commentsQuery.error
-                      ? formatServerError(commentsQuery.error, t, t.editorCommentsLoadFailed)
-                      : t.editorCommentsLoadFailed}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void commentsQuery.refetch()}
-                    style={headerBtnStyle}
-                  >
-                    <Text style={{ fontSize: 12, color: g.textPrimary }}>{t.commonRetry}</Text>
-                  </Pressable>
-                </View>
-              ) : (commentsQuery.data?.comments.length ?? 0) === 0 ? (
-                <Text style={{ fontSize: 12, color: g.textSecondary }}>
-                  {t.editorCommentsEmpty}
-                </Text>
-              ) : (
-                commentsQuery.data?.comments.map((comment) => (
-                  <View
-                    key={comment.id}
-                    style={{
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: g.border,
-                      backgroundColor: g.canvasBg,
-                      padding: 10,
-                      gap: 5,
-                    }}
-                  >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 6,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-                        {comment.author}
-                      </Text>
-                      <Text style={{ fontSize: 10, color: g.textSecondary }}>
-                        {comment.resolved ? t.editorCommentResolved : ""}
-                        {formatCommentTime(comment.createdTime)}
-                      </Text>
-                    </View>
-                    {comment.quotedText ? (
-                      <Text
-                        numberOfLines={2}
-                        style={{
-                          fontSize: 11,
-                          color: g.textSecondary,
-                          borderLeftWidth: 2,
-                          borderLeftColor: accent.main,
-                          paddingLeft: 6,
-                        }}
-                      >
-                        {comment.quotedText}
-                      </Text>
-                    ) : null}
-                    <Text style={{ fontSize: 12, lineHeight: 18, color: g.textPrimary }}>
-                      {comment.content}
-                    </Text>
-                    {comment.replies.map((reply, idx) => (
-                      <View
-                        key={idx}
-                        style={{
-                          marginLeft: 8,
-                          paddingLeft: 8,
-                          borderLeftWidth: 1,
-                          borderLeftColor: g.border,
-                          gap: 2,
-                        }}
-                      >
-                        <Text style={{ fontSize: 11, fontWeight: "600", color: g.textPrimary }}>
-                          {reply.author}
-                        </Text>
-                        <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
-                          {reply.content}
-                        </Text>
-                      </View>
-                    ))}
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          setReplyOpenId((cur) => (cur === comment.id ? null : comment.id))
-                        }
-                        style={{ paddingVertical: 3, paddingHorizontal: 4 }}
-                      >
-                        <Text style={{ fontSize: 11.5, fontWeight: "600", color: accent.text }}>
-                          {t.editorCommentReply}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={replyCommentMutation.isPending}
-                        onPress={() =>
-                          replyCommentMutation.mutate({
-                            commentId: comment.id,
-                            action: comment.resolved ? "reopen" : "resolve",
-                          })
-                        }
-                        style={{ paddingVertical: 3, paddingHorizontal: 4 }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: "600",
-                            color: comment.resolved ? g.docsBlue : g.sheetsGreen,
-                          }}
-                        >
-                          {comment.resolved
-                            ? t.editorCommentReopen
-                            : t.editorCommentMarkResolved}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    {replyOpenId === comment.id ? (
-                      <View style={{ gap: 6, marginTop: 4 }}>
-                        <TextInput
-                          value={replyDrafts[comment.id] ?? ""}
-                          onChangeText={(value) =>
-                            setReplyDrafts((prev) => ({ ...prev, [comment.id]: value }))
-                          }
-                          multiline
-                          placeholder={t.editorCommentReplyPlaceholder}
-                          placeholderTextColor={g.textSecondary}
-                          style={{
-                            minHeight: 48,
-                            fontSize: 12,
-                            lineHeight: 17,
-                            color: g.textPrimary,
-                            backgroundColor: g.inputBg,
-                            borderWidth: 1,
-                            borderColor: g.border,
-                            borderRadius: 8,
-                            paddingHorizontal: 9,
-                            paddingVertical: 6,
-                            textAlignVertical: "top",
-                          }}
-                        />
-                        <Pressable
-                          accessibilityRole="button"
-                          disabled={
-                            !(replyDrafts[comment.id] ?? "").trim() ||
-                            replyCommentMutation.isPending
-                          }
-                          onPress={() =>
-                            replyCommentMutation.mutate({
-                              commentId: comment.id,
-                              content: replyDrafts[comment.id] ?? "",
-                            })
-                          }
-                          style={{
-                            alignSelf: "flex-end",
-                            height: 28,
-                            paddingHorizontal: 10,
-                            borderRadius: 14,
-                            backgroundColor: accent.main,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            opacity:
-                              !(replyDrafts[comment.id] ?? "").trim() ||
-                              replyCommentMutation.isPending
-                                ? 0.5
-                                : 1,
-                          }}
-                        >
-                          <Text style={{ fontSize: 11, fontWeight: "600", color: accentOn }}>
-                            {t.editorCommentReplySend}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                ))
-              )}
-            </ScrollView>
-          </View>
+          <DocCommentsDrawer
+            fileId={file.id}
+            g={g}
+            t={t}
+            accent={accent}
+            accentOn={accentOn}
+            compact={compact}
+            headerBtnStyle={headerBtnStyle}
+            onClose={() => setShowComments(false)}
+            onCommentCountChange={setCommentCount}
+          />
         ) : null}
       </View>
 
-      {appendOpen ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 95,
-            backgroundColor: "rgba(0,0,0,0.28)",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 460,
-              borderRadius: 16,
-              backgroundColor: g.paperBg,
-              padding: 20,
-              gap: 12,
-              ...(Platform.OS === "web"
-                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
-                : { elevation: 10 }),
-            }}
-          >
-            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
-              {t.editorAppendTitle}
-            </Text>
-            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-              {t.editorAppendDesc}
-            </Text>
-            <TextInput
-              value={appendText}
-              onChangeText={setAppendText}
-              multiline
-              placeholder={t.editorAppendPlaceholder}
-              placeholderTextColor={g.textSecondary}
-              style={{
-                minHeight: 140,
-                fontSize: 12.5,
-                lineHeight: 19,
-                color: g.textPrimary,
-                backgroundColor: g.inputBg,
-                borderWidth: 1,
-                borderColor: g.border,
-                borderRadius: 10,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                textAlignVertical: "top",
-              }}
-            />
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setAppendOpen(false);
-                  setAppendText("");
-                }}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={!appendText.trim() || appendDocMutation.isPending}
-                onPress={() => appendDocMutation.mutate(appendText)}
-                style={{
-                  ...headerBtnStyle,
-                  borderColor: accent.main,
-                  backgroundColor: accent.main,
-                  opacity: !appendText.trim() || appendDocMutation.isPending ? 0.5 : 1,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
-                  {appendDocMutation.isPending ? t.editorAppending : t.editorAppendConfirm}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      ) : null}
+      <AppendModal
+        visible={appendOpen}
+        g={g}
+        t={t}
+        accent={accent}
+        accentOn={accentOn}
+        headerBtnStyle={headerBtnStyle}
+        value={appendText}
+        onChangeText={setAppendText}
+        pending={appendDocMutation.isPending}
+        onCancel={() => {
+          setAppendOpen(false);
+          setAppendText("");
+        }}
+        onConfirm={() => appendDocMutation.mutate(appendText)}
+      />
 
-      {richConfirmOpen ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 95,
-            backgroundColor: "rgba(0,0,0,0.28)",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 400,
-              borderRadius: 16,
-              backgroundColor: g.paperBg,
-              padding: 20,
-              gap: 12,
-              ...(Platform.OS === "web"
-                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
-                : { elevation: 10 }),
-            }}
-          >
-            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
-              {t.editorRichConfirmTitle}
-            </Text>
-            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-              {t.editorRichConfirmDesc}
-            </Text>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleCancelRichConfirm}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleConfirmRichOverwrite}
-                style={{
-                  ...headerBtnStyle,
-                  borderColor: "#D93025",
-                  backgroundColor: "#D93025",
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
-                  {t.editorRichConfirmAction}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      ) : null}
+      <RichConfirmModal
+        visible={richConfirmOpen}
+        g={g}
+        t={t}
+        accent={accent}
+        accentOn={accentOn}
+        headerBtnStyle={headerBtnStyle}
+        onCancel={handleCancelRichConfirm}
+        onConfirm={handleConfirmRichOverwrite}
+      />
 
-      {leaveConfirmOpen ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 95,
-            backgroundColor: "rgba(0,0,0,0.28)",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 420,
-              borderRadius: 16,
-              backgroundColor: g.paperBg,
-              padding: 20,
-              gap: 12,
-              ...(Platform.OS === "web"
-                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
-                : { elevation: 10 }),
-            }}
-          >
-            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
-              {t.editorLeaveTitle}
-            </Text>
-            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-              {isInlineEditable || isSheet || isSlide
-                ? t.editorLeaveDesc
-                : t.editorLeaveSaveUnavailable}
-            </Text>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setLeaveConfirmOpen(false)}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
-                  {t.editorLeaveContinue}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleDiscardAndLeave}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, color: g.googleRed }}>
-                  {t.editorLeaveDiscardAndLeave}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleSaveAndLeave}
-                style={{
-                  ...headerBtnStyle,
-                  borderColor: accent.main,
-                  backgroundColor: accent.main,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
-                  {t.editorLeaveSaveAndLeave}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      ) : null}
+      <LeaveConfirmModal
+        visible={leaveConfirmOpen}
+        g={g}
+        t={t}
+        accent={accent}
+        accentOn={accentOn}
+        headerBtnStyle={headerBtnStyle}
+        canSave={isInlineEditable || isSheet || isSlide}
+        onContinue={() => setLeaveConfirmOpen(false)}
+        onDiscard={handleDiscardAndLeave}
+        onSaveAndLeave={() => void handleSaveAndLeave()}
+      />
 
-      {conflictOpen ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 95,
-            backgroundColor: "rgba(0,0,0,0.28)",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 420,
-              borderRadius: 16,
-              backgroundColor: g.paperBg,
-              padding: 20,
-              gap: 12,
-              ...(Platform.OS === "web"
-                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
-                : { elevation: 10 }),
-            }}
-          >
-            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
-              {t.editorConflictTitle}
-            </Text>
-            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-              {t.editorConflictDesc}
-            </Text>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleCancelConflict}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
-                  {t.editorLeaveContinue}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void handleReloadCloud()}
-                style={headerBtnStyle}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: accent.text }}>
-                  {t.editorConflictReload}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleConflictOverwrite}
-                style={{
-                  ...headerBtnStyle,
-                  borderColor: accent.main,
-                  backgroundColor: accent.main,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
-                  {t.editorConflictOverwrite}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      ) : null}
+      <ConflictModal
+        visible={conflictOpen}
+        g={g}
+        t={t}
+        accent={accent}
+        accentOn={accentOn}
+        headerBtnStyle={headerBtnStyle}
+        onCancel={handleCancelConflict}
+        onReload={() => void handleReloadCloud()}
+        onOverwrite={handleConflictOverwrite}
+      />
+
+      <ShareModal
+        file={shareOpen ? shareTargetFile : null}
+        g={g}
+        t={t}
+        onClose={() => setShareOpen(false)}
+        onShareChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+        }}
+      />
     </View>
   );
 }

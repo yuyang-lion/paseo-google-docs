@@ -59,6 +59,9 @@ export interface DriveFileActionHandlers {
   onRestore(file: DriveFile): void;
   onMove(file: DriveFile): void;
   onCopyLink(file: DriveFile): void;
+  onShare(file: DriveFile): void;
+  onCopyFile(file: DriveFile): void;
+  onDeleteForever(file: DriveFile): void;
 }
 
 function ownerInitial(file: DriveFile, g: GooglePalette, t: Strings): string {
@@ -154,6 +157,18 @@ function MenuActions({
         accessibilityRole="button"
         onPress={() => {
           onClose();
+          handlers.onShare(file);
+        }}
+        style={actionStyle}
+      >
+        <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+          {t.browserMenuShare}
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          onClose();
           handlers.onCopyLink(file);
         }}
         style={actionStyle}
@@ -163,18 +178,32 @@ function MenuActions({
         </Text>
       </Pressable>
       {section !== "trash" ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            onClose();
-            handlers.onMove(file);
-          }}
-          style={actionStyle}
-        >
-          <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
-            {t.browserMenuMoveTo}
-          </Text>
-        </Pressable>
+        <>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              handlers.onMove(file);
+            }}
+            style={actionStyle}
+          >
+            <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+              {t.browserMenuMoveTo}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              handlers.onCopyFile(file);
+            }}
+            style={actionStyle}
+          >
+            <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+              {t.browserMenuMakeCopy}
+            </Text>
+          </Pressable>
+        </>
       ) : null}
       <Pressable
         accessibilityRole="button"
@@ -210,16 +239,30 @@ function MenuActions({
         </Pressable>
       )}
       {section === "trash" ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            onClose();
-            handlers.onRestore(file);
-          }}
-          style={actionStyle}
-        >
-          <Text style={{ fontSize: 12.5, color: g.sheetsGreen }}>{t.browserMenuRestore}</Text>
-        </Pressable>
+        <>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              handlers.onRestore(file);
+            }}
+            style={actionStyle}
+          >
+            <Text style={{ fontSize: 12.5, color: g.sheetsGreen }}>{t.browserMenuRestore}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              handlers.onDeleteForever(file);
+            }}
+            style={actionStyle}
+          >
+            <Text style={{ fontSize: 12.5, color: g.googleRed }}>
+              {t.browserMenuDeleteForever}
+            </Text>
+          </Pressable>
+        </>
       ) : (
         <Pressable
           accessibilityRole="button"

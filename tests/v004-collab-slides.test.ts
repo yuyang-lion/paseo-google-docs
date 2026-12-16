@@ -592,7 +592,7 @@ describe("Slides parser and CRUD", () => {
 });
 
 describe("Agent tools v0.0.4 expansion", () => {
-  it("exports 10 tools including append, comments add, slides save and slides add", async () => {
+  it("exports 11 tools including append, comments add, slides save, slides add and drive share", async () => {
     const api = {
       listFiles: vi.fn(),
       readDocument: vi.fn(),
@@ -605,10 +605,13 @@ describe("Agent tools v0.0.4 expansion", () => {
       replyComment: vi.fn(async () => ({ id: "r-1", action: "resolve" })),
       saveSlide: vi.fn(async () => ({ documentId: "pres-1", slideId: "slide-1" })),
       addSlide: vi.fn(async () => ({ documentId: "pres-1", slideId: "slide-2", pageCount: 2 })),
+      listPermissions: vi.fn(),
+      createPermission: vi.fn(),
+      deletePermission: vi.fn(),
     } as unknown as GoogleDocsApiType;
 
     const tools = createGoogleDocsAgentTools(api);
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(11);
     const names = tools.map((tool) => tool.name);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -616,6 +619,7 @@ describe("Agent tools v0.0.4 expansion", () => {
         "google_docs_comment_add",
         "google_slides_save",
         "google_slides_add",
+        "google_drive_share",
       ]),
     );
 
@@ -704,6 +708,9 @@ describe("Agent tools v0.0.4 expansion", () => {
       replyComment: vi.fn(),
       saveSlide: vi.fn(),
       addSlide: vi.fn(),
+      listPermissions: vi.fn(),
+      createPermission: vi.fn(),
+      deletePermission: vi.fn(),
     } as unknown as GoogleDocsApiType;
     const tools = createGoogleDocsAgentTools(api);
     const appendTool = tools.find((tool) => tool.name === "google_docs_append")!;

@@ -13,10 +13,14 @@ import {
   createFolderRpc,
   deleteSlideRpc,
   driveAboutRpc,
+  exportFileRpc,
   fileActionRpc,
   healthCheckRpc,
   listFilesRpc,
   moveFileRpc,
+  permissionCreateRpc,
+  permissionDeleteRpc,
+  permissionsListRpc,
   oauthLoopbackCancelRpc,
   oauthLoopbackCompleteRpc,
   oauthLoopbackStartRpc,
@@ -30,6 +34,7 @@ import {
   saveDocRpc,
   saveSheetRpc,
   saveSlideRpc,
+  sheetTabActionRpc,
   signOutRpc,
   uploadFileRpc,
 } from "./shared/rpc";
@@ -84,9 +89,16 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listFilesRpc, (input) => api.listFiles(input));
   server.handle(readDocRpc, ({ documentId }) => api.readDocument(documentId));
   server.handle(previewFileRpc, ({ documentId }) => api.previewFile(documentId));
+  server.handle(exportFileRpc, (input) => api.exportFile(input));
+  server.handle(permissionsListRpc, ({ fileId }) => api.listPermissions(fileId));
+  server.handle(permissionCreateRpc, (input) => api.createPermission(input));
+  server.handle(permissionDeleteRpc, ({ fileId, permissionId }) =>
+    api.deletePermission(fileId, permissionId),
+  );
   server.handle(saveDocRpc, (input) => api.saveDocument(input));
   server.handle(appendDocRpc, (input) => api.appendDocument(input));
   server.handle(saveSheetRpc, (input) => api.saveSheet(input));
+  server.handle(sheetTabActionRpc, (input) => api.sheetTabAction(input));
   server.handle(createDocRpc, (input) =>
     api.createDocument({
       title: input.title,

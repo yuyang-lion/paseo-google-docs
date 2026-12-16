@@ -28,8 +28,14 @@ import {
   type DriveFilterKind,
 } from "./drive-file-views";
 import { DriveHeader } from "./drive-header";
-import { MoveFileModal, NewFolderModal, RenameModal } from "./drive-modals";
+import {
+  DeleteForeverModal,
+  MoveFileModal,
+  NewFolderModal,
+  RenameModal,
+} from "./drive-modals";
 import { DriveSidebar } from "./drive-sidebar";
+import { ShareModal } from "./share-modal";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { copyToClipboard, openExternal } from "./web";
@@ -136,6 +142,8 @@ export function GoogleDriveBrowser({
   const [renameFile, setRenameFile] = useState<DriveFile | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [moveFileTarget, setMoveFileTarget] = useState<DriveFile | null>(null);
+  const [shareFile, setShareFile] = useState<DriveFile | null>(null);
+  const [deleteForeverFile, setDeleteForeverFile] = useState<DriveFile | null>(null);
   const [sortBy, setSortBy] = useState<DriveSortBy>("modifiedTime");
   const [sortOrder, setSortOrder] = useState<DriveSortOrder>("desc");
   const fileInputRef = useRef<{ click?: () => void } | null>(null);
@@ -268,18 +276,28 @@ export function GoogleDriveBrowser({
   const fileActionMutation = useMutation({
     mutationFn: (input: {
       fileId: string;
-      action: "rename" | "star" | "unstar" | "trash" | "restore";
+      action:
+        | "rename"
+        | "star"
+        | "unstar"
+        | "trash"
+        | "restore"
+        | "copy"
+        | "delete_forever";
       name?: string;
     }) => fileAction(input),
     onSuccess: async (_res, variables) => {
       setRenameFile(null);
       setRenameDraft("");
+      if (variables.action === "delete_forever") setDeleteForeverFile(null);
       const labels: Record<typeof variables.action, string> = {
         rename: t.browserRenamed,
         star: t.browserStarred,
         unstar: t.browserUnstarred,
         trash: t.browserTrashed,
         restore: t.browserRestored,
+        copy: t.browserCopySuccess,
+        delete_forever: t.browserDeleteForeverSuccess,
       };
       toast.show(labels[variables.action], { variant: "success" });
       await refreshAll();
@@ -420,6 +438,9 @@ export function GoogleDriveBrowser({
     onRestore: (file) => fileActionMutation.mutate({ fileId: file.id, action: "restore" }),
     onMove: (file) => setMoveFileTarget(file),
     onCopyLink: (file) => void handleCopyLink(file),
+    onShare: (file) => setShareFile(file),
+    onCopyFile: (file) => fileActionMutation.mutate({ fileId: file.id, action: "copy" }),
+    onDeleteForever: (file) => setDeleteForeverFile(file),
   };
 
   function submitRename() {
@@ -579,6 +600,29 @@ export function GoogleDriveBrowser({
           if (!moveFileTarget) return;
           moveFileMutation.mutate({ fileId: moveFileTarget.id, targetFolderId });
         }}
+      />
+
+      <DeleteForeverModal
+        file={deleteForeverFile}
+        g={g}
+        t={t}
+        deleting={fileActionMutation.isPending}
+        onCancel={() => setDeleteForeverFile(null)}
+        onConfirm={() => {
+          if (!deleteForeverFile) return;
+          fileActionMutation.mutate({
+            fileId: deleteForeverFile.id,
+            action: "delete_forever",
+          });
+        }}
+      />
+
+      <ShareModal
+        file={shareFile}
+        g={g}
+        t={t}
+        onClose={() => setShareFile(null)}
+        onShareChanged={() => void refreshAll()}
       />
 
       {Platform.OS === "web"
