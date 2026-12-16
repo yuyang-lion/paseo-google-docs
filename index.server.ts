@@ -3,6 +3,7 @@ import { createGoogleDocsAgentTools } from "./server/agent-tools";
 import { GoogleDocsApi } from "./server/google-api";
 import { GoogleAuthManager } from "./server/google-auth";
 import {
+  addSlideRpc,
   authStatusRpc,
   commentsRpc,
   createDocRpc,
@@ -10,17 +11,16 @@ import {
   driveAboutRpc,
   fileActionRpc,
   listFilesRpc,
-  oauthExchangeRpc,
   oauthLoopbackCancelRpc,
   oauthLoopbackCompleteRpc,
   oauthLoopbackStartRpc,
   oauthLoopbackStatusRpc,
-  oauthStartRpc,
   readDocRpc,
   resumeServiceAccountRpc,
   saveCredentialsRpc,
   saveDocRpc,
   saveSheetRpc,
+  saveSlideRpc,
   signOutRpc,
 } from "./shared/rpc";
 import { DEFAULT_SETTINGS, pluginSettings, type GoogleDocsSettings } from "./shared/settings";
@@ -48,8 +48,6 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(authStatusRpc, ({ forceRefresh }) => auth.getStatus(Boolean(forceRefresh)));
   server.handle(saveCredentialsRpc, ({ kind, jsonText }) => auth.saveCredentials(kind, jsonText));
-  server.handle(oauthStartRpc, async () => ({ authUrl: await auth.buildOAuthUrl() }));
-  server.handle(oauthExchangeRpc, ({ codeOrUrl }) => auth.exchangeOAuthCode(codeOrUrl));
   server.handle(oauthLoopbackStartRpc, () => auth.startOAuthLoopback());
   server.handle(oauthLoopbackStatusRpc, ({ sessionId }) => auth.getOAuthLoopbackStatus(sessionId));
   server.handle(oauthLoopbackCompleteRpc, ({ sessionId, callbackUrlOrCode }) =>
@@ -89,6 +87,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(driveAboutRpc, () => api.getDriveAbout());
   server.handle(createFolderRpc, (input) => api.createFolder(input));
   server.handle(fileActionRpc, (input) => api.fileAction(input));
+  server.handle(saveSlideRpc, (input) => api.saveSlide(input));
+  server.handle(addSlideRpc, (input) => api.addSlide(input));
 
   const agentTools = createGoogleDocsAgentTools(api);
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }) => {

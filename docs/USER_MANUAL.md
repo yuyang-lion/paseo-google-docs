@@ -1,99 +1,67 @@
-# Paseo Google Docs 插件用户使用手册
+# Paseo Google Docs & Drive 用户使用手册（v0.0.2）
 
-欢迎使用 **Google Docs & Drive for Paseo**！本插件将真实的 **Google 身份认证** 与 **Google Drive（Docs / Sheets / Slides）** 直接嵌入到 **Paseo 桌面端右侧面板**，让你在不离开 Paseo 工作区的情况下一边与 AI Agent 协作，一边直接浏览、新建和编辑云端文档。
-
----
-
-## 一、环境要求与安装
-
-### 1.1 支持平台
-- **Paseo Desktop（macOS / Windows / Linux，推荐）**：支持完整原生嵌入 Google 登录页、Google Drive、Google Docs / Sheets / Slides。
-- **Paseo Web / Mobile**：自动切换为跨端降级模式，支持一键在系统浏览器打开 Google Drive 或使用 API 快捷工作台。
-- **Paseo 版本**：`>= 0.21.3`
-
-### 1.2 安装方式
-- **方式 A（推荐，从插件市场安装）**：在 Paseo 插件市场搜索 `Google Docs & Drive` 点击安装。
-- **方式 B（命令行安装）**：
-  ```bash
-  paseo plugin install <plugin-id-or-path>
-  ```
+欢迎使用 **Google Docs & Drive for Paseo**！本插件将 Material 3 风格的 **Google Drive** 及 **Google Docs（Word）、Google Sheets（Excel）、Google Slides（PPT）、Markdown（`.md`）** 编辑器直接集成到 Paseo 右侧面板中，并同步赋能左侧 AI Agent 读写云端文档。
 
 ---
 
-## 二、快速上手（2 步完成）
+## 一、安装与打开
 
-### 第 1 步：在 Paseo 右侧打开 Google Docs
-在任意 Workspace 中，你可以通过以下任一入口打开插件：
-- 点击 Paseo 右侧面板顶部的 **`+`** 按钮 → 选择 **`Google Docs`**（最常用）；
-- 在对话框输入斜杠命令 **`/gdocs`**；
-- 按快捷键打开 Command Center 搜索 **`Open Google Docs`**；
-- 点击 Paseo 左侧边栏的文档图标。
-
-### 第 2 步：完成 Google 身份认证
-1. 首次打开时，右侧面板会自动加载 **Google 官方身份认证页面**。
-2. 点击蓝色 **「登录」** 按钮，直接在 Paseo 右侧面板中输入您的 Google 账号与密码（支持两步验证 2FA 与 Passkey）。
-3. 认证通过后，右侧面板会**自动跳转到您的 Google Drive 页面**。
-
-> **一次登录，持久有效**：登录状态保存在本地安全会话分区中，关闭标签页或重启 Paseo 后再次打开将直接进入 Google Drive，无需重新登录。
+1. 从 `plugins.paseo.sh` 搜索 **`Google Docs & Drive`** 安装，或命令行安装：
+   ```bash
+   paseo plugin install https://github.com/yuyang-lion/paseo-google-docs
+   ```
+2. 任意工作区中通过以下任一方式打开：
+   - 点击右侧面板 **`+`** 菜单 → **`Google Docs`**
+   - 对话框输入 **`/gdocs`**
+   - 命令面板搜索 **`Open Google Docs`**
+   - 点击左侧边栏文档图标
 
 ---
 
-## 三、日常使用指南
+## 二、首次登录（一次授权，永久免重登）
 
-### 3.1 完整原生 Google Drive 体验
-登录成功后，右侧面板展示的就是原汁原味的 Google Drive：
-- **新建文件**：点击左上角 **`+ New` / `+ 新建`** 即可创建文件夹、Google 文档、Google 表格、Google 幻灯片或上传本地文件；
-- **浏览与搜索**：支持顶部搜索栏、目录面包屑（如 `My Drive > intellihub`）、与我共享、最近使用、已加星标、右键菜单与 Ask Gemini 等全部原生能力。
+### 方式 A：个人 Google 账号一键登录（推荐，支持完整新建与个人 5TB/15GB 配额）
+1. 打开插件进入 **Google 认证页**，点击蓝色 **「登录」** 按钮；
+2. 如为首次使用，按页面展开的 **3 步指引** 获取免费的 Google Cloud 桌面应用 OAuth JSON：
+   - 点击快捷按钮打开 [Google Cloud 凭据页](https://console.cloud.google.com/apis/credentials)；
+   - 在 **OAuth 同意屏幕 → 测试用户** 中添加您的 Gmail 邮箱；
+   - 点击 **+ 创建凭据 → OAuth 客户端 ID → 应用类型选「桌面应用 (Desktop app)」→ 下载 JSON**，复制内容粘贴进输入框点击 **「保存并继续登录」**；
+3. 系统浏览器自动打开 Google 授权页，点允许授权：
+   - **本机桌面端用户**：浏览器直接显示 **「✓ 登录成功」**，Paseo 右侧面板 1 秒内自动进入 Google Drive；
+   - **远程服务器用户（如 Mac 连远端 Linux）**：若浏览器回跳 `127.0.0.1` 显示无法访问，将浏览器地址栏完整链接复制粘贴到 Paseo 等待卡片底部的输入框，点 **「提交完成登录」** 即可（也可在设置中固定「OAuth 回调端口」配合 `ssh -L` 实现 0 粘贴自动跳转）。
 
-### 3.2 面板内多文档子标签（不跳出 Paseo）
-- 在 Google Drive 中点击任意 Google Docs / Sheets / Slides 文档时，插件会自动在**同一个右侧面板内新增一个子标签**打开文档，不会弹出杂乱的外部浏览器窗口。
-- 顶部 34px 极简栏中，**`▲ Google Drive`** 标签常驻左侧，右侧排列你打开的文档子标签：
-  - 点击 **`▲ Google Drive`** 可瞬间切回云端硬盘原目录（不会刷新丢失当前位置）；
-  - 点击文档标签上的 **`×`** 关闭该文档；
-  - 最多同时保活 6 个文档子标签，防止内存占用过高。
-
-### 3.3 顶部 34px 极简工具条说明
-
-| 图标 / 按钮 | 功能说明 |
-| :--- | :--- |
-| **`←`** | 返回当前标签页的上一页 |
-| **`↻`** | 刷新当前 Google 页面 |
-| **`▲ Google Drive`** | 一键切换回常驻的 Google Drive 目录 |
-| **文档子标签** | 切换或关闭已打开的 Docs / Sheets / Slides |
-| **`↗`** | 在系统默认浏览器（如 Chrome）中打开当前页面链接 |
-| **`⛶`** | **沉浸模式**：隐藏 34px 顶栏，全屏显示 Google Drive / 文档（右上角悬浮按钮可随时恢复顶栏） |
-| **`退出`** | 退出当前 Google 账号并返回登录认证页 |
+### 方式 B：Service Account 服务账号登录（适合团队共享文件夹 / 无头服务器）
+- 展开登录页底部的 **「使用已有 Service Account 一键登录」**，粘贴 Google Cloud 服务账号 JSON，并把目标 Google Drive 文件夹共享给服务账号邮箱即可。
+- *注意：Google 已将个人 Gmail 下的服务账号存储配额设为 0 GB，Service Account 模式下可浏览并编辑已有共享文档，新建文件请切换为方式 A（个人 Google 账号）。*
 
 ---
 
-## 四、进阶设置（可选）
+## 三、Google Drive 与四大编辑器使用指南
 
-打开 **Paseo 设置 → Plugins → Google Docs** 可按需调整：
+### 1. Material 3 Google Drive 浏览与管理
+- **顶部栏**：实时全文/标题搜索、手动刷新、紫色用户头像（点击查看账号、跳转设置或 **退出登录**）；
+- **左侧导航**：`+ 新建`（文件夹 / Google 文档 / Google 表格 / Google 幻灯片 / Markdown `.md`）、`我的云端硬盘`、`与我共享`、`最近使用`、`已加星标`、`回收站` 与底部真实存储空间进度条；
+- **主文件区**：支持面包屑逐级返回、类型筛选胶囊、列表/网格切换，以及每行 `⋮` 菜单（打开、在 Chrome 打开原版 Google、重命名、星标、移至回收站/还原）。
 
-### 4.1 桌面端 Drive 面板设置
-- **默认首页地址**：默认为 `https://drive.google.com/drive/my-drive`，你也可以改成某个特定共享文件夹链接（例如 `https://drive.google.com/drive/folders/<folderId>`），每次打开直达项目目录。
-- **会话分区模式**：
-  - **独立会话（默认）**：Google 登录态独立保存，与其他网页隔离；
-  - **与 Paseo 浏览器共享会话**：若你已在 Paseo 内置浏览器登录过 Google，开启后可直接复用登录态，连第一次登录都省去。
-- **默认显示顶部导航栏**：可设为默认进入沉浸全屏模式。
-- **面板内拦截打开文档**：默认开启（在右侧子标签打开文档）；关闭后将按默认弹窗方式打开。
+### 2. Google Docs（Word）与 Markdown（`.md`）纸张编辑器
+- **A4 白纸画布**：支持 **白纸编辑 / 双纸分屏 / 阅读预览 / Google 原页嵌入** 四种视图自由切换；
+- **快捷排版工具栏**：一键插入 `H1/H2/H3`、粗体、斜体、无序/有序列表、`- [ ]` 待办清单、引用、代码块、表格与分割线；
+- **快捷键与协作**：支持 `Cmd/Ctrl + S` 一键保存回云端、实时字数与行数统计、查看文档评论与回复、以及右上角 **`↗ 在浏览器打开原版 Google`**。
 
-### 4.2 AI Agent 工具授权（高级可选）
-如果你希望 **左侧的 Paseo AI Agent 也能自动检索、阅读和修改你的 Google Docs / Sheets / Markdown 文件**，可在设置页下方展开「AI Agent 工具授权」：
-- 粘贴 Google Cloud **Service Account JSON**（永久免过期，推荐）或配置 **OAuth 2.0**；
-- 开启「启用 Agent 工具」后，交互式 Agent 将自动获得 6 个云端文档工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_sheets_save`、`google_docs_create`、`google_docs_comments`。
-- *注意：如果你只需要在右侧人工使用 Google Drive，完全不需要配置此项！*
+### 3. Google Sheets（Excel）电子表格编辑器
+- 绿色主题表格网格，支持 `A/B/C` 列头、行号、`fx` 公式栏、原地编辑单元格、增删行列、多 Sheet 标签切换与 Sheets API v4 实时写回。
+- 若 GCP 项目尚未启用 Sheets API，顶部会自动降级为 CSV 只读预览并提供一键启用链接。
+
+### 4. Google Slides（PPT）演示文稿工作台
+- 琥珀黄主题三栏工作台：左侧 **16:9 缩略图胶片栏**、中央 **16:9 白色演示画布**、底部 **演讲者备注栏**；
+- 支持 **`+ 新建幻灯片`**、逐页编辑标题与正文并保存回云端、以及 **`▶ 放映预览`** 全画布翻页模式。
+- 若 GCP 项目尚未启用 Slides API，顶部黄色横幅会提供一键启用链接，启用后返回 Drive 重开即可编辑。
 
 ---
 
-## 五、常见问题（FAQ）
-
-1. **打开右侧面板一直转圈或提示无法连接 Google？**
-   - 请确认本机系统代理 / VPN 已正常开启，且 Paseo Desktop 能正常访问 `drive.google.com`。点击错误页的 **「重试」** 按钮即可重新加载。
-2. **登录时如何切换另一个 Google 账号？**
-   - 方式一：直接在 Google Drive 页面右上角点击您的 Google 头像切换账号；
-   - 方式二：点击 34px 顶栏最右侧的 **「退出」** 按钮回到 Google 认证页重新登录。
-3. **为什么我在 Paseo Web 网页版里看不到嵌入式 Google Drive？**
-   - Google 服务端禁止普通浏览器 `<iframe>` 嵌入 `drive.google.com`；原生嵌入式 Google Drive 依托 Paseo Desktop 的内置视图能力，网页版/移动端会自动展示快捷外链入口与 API 工作台。
-4. **插件会收集或上传我的 Google 密码吗？**
-   - **绝对不会**。所有登录认证均直接在 Google 官方页面（`accounts.google.com`）完成，插件代码不读取密码或 Cookie，所有会话数据仅存于您本机的 Paseo 应用数据目录。
+## 四、设置与 AI Agent 协同
+在 **Paseo 设置 → Plugins → Google Docs** 可配置：
+- **界面语言**：自动跟随系统 / 简体中文 / English；
+- **默认打开文件夹 ID** 与 **默认编辑器视图模式**；
+- **OAuth 回调端口**：默认 `0`（自动随机端口），远程开发机可设为固定端口配合 SSH 转发；
+- **AI Agent 工具开关**：默认开启，交互式 Agent 自动获得 `google_docs_list`、`google_docs_read`、`google_docs_save`、`google_sheets_save`、`google_docs_create`、`google_docs_comments`。

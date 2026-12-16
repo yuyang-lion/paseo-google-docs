@@ -1,19 +1,11 @@
-import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation } from "@tanstack/react-query";
-import { createElement, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { createElement, useMemo, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import {
-  oauthLoopbackCancelRpc,
-  oauthLoopbackCompleteRpc,
-  oauthLoopbackStartRpc,
-  oauthLoopbackStatusRpc,
-  resumeServiceAccountRpc,
-  saveCredentialsRpc,
-} from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
+import { useGoogleAuthFlow } from "./use-google-auth-flow";
 import { isWebPlatform, openExternal } from "./web";
 
 const domEl = createElement as unknown as (
@@ -99,53 +91,18 @@ export function GoogleAuthGate({
   );
   const t = useMemo(() => getStrings(locale), [locale]);
 
-  const startLoopback = useRpc(oauthLoopbackStartRpc);
-  const getLoopbackStatus = useRpc(oauthLoopbackStatusRpc);
-  const completeLoopbackManual = useRpc(oauthLoopbackCompleteRpc);
-  const cancelLoopback = useRpc(oauthLoopbackCancelRpc);
-  const saveCredentials = useRpc(saveCredentialsRpc);
-  const resumeServiceAccount = useRpc(resumeServiceAccountRpc);
+  const auth = useGoogleAuthFlow({
+    onAuthenticated: () => onAuthenticated(),
+  });
 
-  const [waitingSession, setWaitingSession] = useState<{
-    sessionId: string;
-    authUrl: string;
-    redirectUri: string;
-  } | null>(null);
-  const [launching, setLaunching] = useState(false);
-  const [loopbackError, setLoopbackError] = useState<string | null>(null);
   const [manualCallbackInput, setManualCallbackInput] = useState("");
-  const [manualCompleting, setManualCompleting] = useState(false);
   const [showClientSetup, setShowClientSetup] = useState(false);
   const [clientJson, setClientJson] = useState("");
   const [showServiceAccount, setShowServiceAccount] = useState(false);
   const [saJson, setSaJson] = useState("");
 
-  const getStatusRef = useRef(getLoopbackStatus);
-  getStatusRef.current = getLoopbackStatus;
-  const cancelRef = useRef(cancelLoopback);
-  cancelRef.current = cancelLoopback;
-  const waitingSessionRef = useRef(waitingSession);
-  waitingSessionRef.current = waitingSession;
-
-  async function beginLoopback() {
-    if (launching) return;
-    setLoopbackError(null);
-    setLaunching(true);
-    try {
-      const res = await startLoopback({});
-      setWaitingSession(res);
-      await openExternal(res.authUrl);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setLoopbackError(message);
-      if (/oauth client|invalid oauth client|credentials/i.test(message)) {
-        setShowClientSetup(true);
-      }
-      toast.error(message);
-    } finally {
-      setLaunching(false);
-    }
-  }
+  const displayedError = auth.loopbackError;
+  const waitingSession = auth.waitingSession;
 
   function handlePrimaryLogin() {
     if (!status.oauthClientPresent) {
@@ -153,135 +110,45 @@ export function GoogleAuthGate({
       toast.show(t.authToastClientNeeded, { variant: "info" });
       return;
     }
-    void beginLoopback();
+    void auth.startLoopback();
   }
 
-  const saveClientMutation = useMutation({
-    mutationFn: () => saveCredentials({ kind: "oauth_client", jsonText: clientJson.trim() }),
-    onSuccess: () => {
+  async function handleSaveClientAndLogin() {
+    if (!clientJson.trim() || auth.saveOAuthClientMutation.isPending) return;
+    try {
+      await auth.saveOAuthClientMutation.mutateAsync(clientJson);
       setClientJson("");
       setShowClientSetup(false);
-      toast.show(t.authToastClientSaved, { variant: "success" });
-      void beginLoopback();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.authToastClientSaveFailed);
-    },
-  });
-
-  const saveSaMutation = useMutation({
-    mutationFn: () => saveCredentials({ kind: "service_account", jsonText: saJson.trim() }),
-    onSuccess: (res) => {
-      setSaJson("");
-      toast.show(res.message, { variant: "success" });
-      onAuthenticated();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.authToastSaSaveFailed);
-    },
-  });
-
-  const resumeSaMutation = useMutation({
-    mutationFn: () => resumeServiceAccount({}),
-    onSuccess: (res) => {
-      toast.show(res.message, { variant: "success" });
-      onAuthenticated();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.authToastSaVerifyFailed);
-    },
-  });
-
-  useEffect(() => {
-    if (!waitingSession) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
-
-    const poll = async () => {
-      try {
-        const res = await getStatusRef.current({ sessionId: waitingSession.sessionId });
-        if (cancelled) return;
-        if (res.status === "completed") {
-          if (timer !== null) clearInterval(timer);
-          timer = null;
-          setWaitingSession(null);
-          setLoopbackError(null);
-          toast.show(
-            res.identity
-              ? `${t.authToastLoginSuccess}: ${res.identity}`
-              : t.authToastLoginSuccess,
-            { variant: "success" },
-          );
-          onAuthenticated();
-        } else if (res.status === "error" || res.status === "expired" || res.status === "idle") {
-          if (timer !== null) clearInterval(timer);
-          timer = null;
-          setWaitingSession(null);
-          setLoopbackError(
-            res.error ||
-              (res.status === "expired" ? t.authLoopbackExpired : t.authLoopbackIncomplete),
-          );
-        }
-      } catch {
-        // Keep polling; transient RPC failures should not abort a pending login.
+      const result = await auth.startLoopback();
+      if (
+        !result.ok &&
+        result.error &&
+        /oauth client|invalid oauth client|credentials/i.test(result.error)
+      ) {
+        setShowClientSetup(true);
       }
-    };
-
-    timer = setInterval(() => {
-      void poll();
-    }, 1000);
-    void poll();
-
-    return () => {
-      cancelled = true;
-      if (timer !== null) clearInterval(timer);
-    };
-  }, [waitingSession?.sessionId]);
-
-  useEffect(() => {
-    return () => {
-      if (waitingSessionRef.current) {
-        void cancelRef.current({}).catch(() => {});
-      }
-    };
-  }, []);
-
-  function handleCancelLoopback() {
-    setWaitingSession(null);
-    setLoopbackError(null);
-    setManualCallbackInput("");
-    void cancelLoopback({}).catch(() => {});
+    } catch {
+      // Hook mutation already surfaced the error toast.
+    }
   }
 
   async function handleSubmitManualCallback() {
-    if (!waitingSession || manualCompleting) return;
-    const value = manualCallbackInput.trim();
-    if (!value) {
-      toast.error(t.authToastManualNeedInput);
-      return;
-    }
-    setManualCompleting(true);
+    const ok = await auth.submitManualCallback(manualCallbackInput);
+    if (ok) setManualCallbackInput("");
+  }
+
+  function handleCancelLoopback() {
+    setManualCallbackInput("");
+    auth.cancelLoopback();
+  }
+
+  async function handleSaveServiceAccount() {
+    if (!saJson.trim() || auth.saveServiceAccountMutation.isPending) return;
     try {
-      const res = await completeLoopbackManual({
-        sessionId: waitingSession.sessionId,
-        callbackUrlOrCode: value,
-      });
-      setManualCallbackInput("");
-      setWaitingSession(null);
-      setLoopbackError(null);
-      toast.show(
-        res.identity
-          ? `${t.authToastLoginSuccess}: ${res.identity}`
-          : t.authToastLoginSuccess,
-        { variant: "success" },
-      );
-      onAuthenticated();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setLoopbackError(message);
-      toast.error(message);
-    } finally {
-      setManualCompleting(false);
+      await auth.saveServiceAccountMutation.mutateAsync(saJson);
+      setSaJson("");
+    } catch {
+      // Hook mutation already surfaced the error toast.
     }
   }
 
@@ -327,14 +194,7 @@ export function GoogleAuthGate({
           <Text style={{ fontSize: 22, fontWeight: "600", color: g.textPrimary, textAlign: "center" }}>
             {t.authTitle}
           </Text>
-          <Text
-            style={{
-              fontSize: 13,
-              lineHeight: 19,
-              color: g.textSecondary,
-              textAlign: "center",
-            }}
-          >
+          <Text style={{ fontSize: 13, lineHeight: 19, color: g.textSecondary, textAlign: "center" }}>
             {t.authSubtitle}
           </Text>
         </View>
@@ -421,7 +281,7 @@ export function GoogleAuthGate({
               />
               <Pressable
                 accessibilityRole="button"
-                disabled={!manualCallbackInput.trim() || manualCompleting}
+                disabled={!manualCallbackInput.trim() || auth.manualCompleting}
                 onPress={() => void handleSubmitManualCallback()}
                 style={{
                   height: 34,
@@ -430,11 +290,11 @@ export function GoogleAuthGate({
                   backgroundColor: primaryBlue,
                   alignItems: "center",
                   justifyContent: "center",
-                  opacity: !manualCallbackInput.trim() || manualCompleting ? 0.5 : 1,
+                  opacity: !manualCallbackInput.trim() || auth.manualCompleting ? 0.5 : 1,
                 }}
               >
                 <Text style={{ fontSize: 12, fontWeight: "600", color: onPrimaryBlue }}>
-                  {manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+                  {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
                 </Text>
               </Pressable>
             </View>
@@ -442,7 +302,7 @@ export function GoogleAuthGate({
         ) : (
           <Pressable
             accessibilityRole="button"
-            disabled={launching}
+            disabled={auth.launching}
             onPress={handlePrimaryLogin}
             style={{
               width: "100%",
@@ -451,24 +311,25 @@ export function GoogleAuthGate({
               backgroundColor: primaryBlue,
               alignItems: "center",
               justifyContent: "center",
-              opacity: launching ? 0.6 : 1,
+              opacity: auth.launching ? 0.6 : 1,
             }}
           >
             <Text style={{ fontSize: 14, fontWeight: "600", color: onPrimaryBlue }}>
-              {launching ? t.authLaunching : t.authLogin}
+              {auth.launching ? t.authLaunching : t.authLogin}
             </Text>
           </Pressable>
         )}
 
-        {loopbackError ? (
+        {displayedError ? (
           <Text style={{ fontSize: 12, lineHeight: 18, color: g.googleRed, textAlign: "center" }}>
-            {loopbackError}
+            {displayedError}
           </Text>
         ) : null}
 
-        {status.error && !loopbackError ? (
+        {status.error && !displayedError ? (
           <Text style={{ fontSize: 12, lineHeight: 18, color: g.googleRed, textAlign: "center" }}>
-            {t.authCurrentCredError}{status.error}
+            {t.authCurrentCredError}
+            {status.error}
           </Text>
         ) : null}
 
@@ -536,8 +397,8 @@ export function GoogleAuthGate({
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               <Pressable
                 accessibilityRole="button"
-                disabled={!clientJson.trim() || saveClientMutation.isPending}
-                onPress={() => saveClientMutation.mutate()}
+                disabled={!clientJson.trim() || auth.saveOAuthClientMutation.isPending}
+                onPress={() => void handleSaveClientAndLogin()}
                 style={{
                   height: 34,
                   paddingHorizontal: 14,
@@ -545,11 +406,14 @@ export function GoogleAuthGate({
                   backgroundColor: primaryBlue,
                   alignItems: "center",
                   justifyContent: "center",
-                  opacity: !clientJson.trim() || saveClientMutation.isPending ? 0.5 : 1,
+                  opacity:
+                    !clientJson.trim() || auth.saveOAuthClientMutation.isPending ? 0.5 : 1,
                 }}
               >
                 <Text style={{ fontSize: 12, fontWeight: "600", color: onPrimaryBlue }}>
-                  {saveClientMutation.isPending ? t.commonSaving : t.authSaveAndContinue}
+                  {auth.saveOAuthClientMutation.isPending
+                    ? t.commonSaving
+                    : t.authSaveAndContinue}
                 </Text>
               </Pressable>
               <Pressable
@@ -597,12 +461,13 @@ export function GoogleAuthGate({
               {status.serviceAccountPresent ? (
                 <>
                   <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
-                    {t.authSaDetectedPrefix}{status.serviceAccountPath}
+                    {t.authSaDetectedPrefix}
+                    {status.serviceAccountPath}
                   </Text>
                   <Pressable
                     accessibilityRole="button"
-                    disabled={resumeSaMutation.isPending}
-                    onPress={() => resumeSaMutation.mutate()}
+                    disabled={auth.resumeServiceAccountMutation.isPending}
+                    onPress={() => auth.resumeServiceAccountMutation.mutate()}
                     style={{
                       height: 36,
                       borderRadius: 18,
@@ -611,11 +476,13 @@ export function GoogleAuthGate({
                       backgroundColor: g.docsBlueSoft,
                       alignItems: "center",
                       justifyContent: "center",
-                      opacity: resumeSaMutation.isPending ? 0.5 : 1,
+                      opacity: auth.resumeServiceAccountMutation.isPending ? 0.5 : 1,
                     }}
                   >
                     <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.docsBlueDark }}>
-                      {resumeSaMutation.isPending ? t.authSaVerifying : t.authSaOneClick}
+                      {auth.resumeServiceAccountMutation.isPending
+                        ? t.authSaVerifying
+                        : t.authSaOneClick}
                     </Text>
                   </Pressable>
                 </>
@@ -639,8 +506,8 @@ export function GoogleAuthGate({
                   />
                   <Pressable
                     accessibilityRole="button"
-                    disabled={!saJson.trim() || saveSaMutation.isPending}
-                    onPress={() => saveSaMutation.mutate()}
+                    disabled={!saJson.trim() || auth.saveServiceAccountMutation.isPending}
+                    onPress={() => void handleSaveServiceAccount()}
                     style={{
                       height: 36,
                       borderRadius: 18,
@@ -649,11 +516,14 @@ export function GoogleAuthGate({
                       backgroundColor: g.docsBlueSoft,
                       alignItems: "center",
                       justifyContent: "center",
-                      opacity: !saJson.trim() || saveSaMutation.isPending ? 0.5 : 1,
+                      opacity:
+                        !saJson.trim() || auth.saveServiceAccountMutation.isPending ? 0.5 : 1,
                     }}
                   >
                     <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.docsBlueDark }}>
-                      {saveSaMutation.isPending ? t.authSaVerifyingLogin : t.authSaVerifyLogin}
+                      {auth.saveServiceAccountMutation.isPending
+                        ? t.authSaVerifyingLogin
+                        : t.authSaVerifyLogin}
                     </Text>
                   </Pressable>
                 </>
@@ -662,14 +532,7 @@ export function GoogleAuthGate({
           ) : null}
         </View>
 
-        <Text
-          style={{
-            fontSize: 10.5,
-            lineHeight: 16,
-            color: g.textSecondary,
-            textAlign: "center",
-          }}
-        >
+        <Text style={{ fontSize: 10.5, lineHeight: 16, color: g.textSecondary, textAlign: "center" }}>
           {t.authPrivacyNote}
         </Text>
       </View>

@@ -6,6 +6,7 @@ import {
   escapeDriveQueryValue,
   friendlyDriveCreateError,
   normalizeDriveFile,
+  parsePresentationSlides,
 } from "../server/google-api";
 
 describe("google-api Drive query builder", () => {
@@ -137,5 +138,117 @@ describe("friendlyDriveCreateError", () => {
     const original = new Error("Google API HTTP 500: backend error");
     expect(friendlyDriveCreateError(original)).toBe(original);
     expect(friendlyDriveCreateError("plain failure").message).toBe("plain failure");
+  });
+});
+
+describe("parsePresentationSlides", () => {
+  it("parses title/body placeholders, extra text boxes, speaker notes and page ordering", () => {
+    const slides = parsePresentationSlides({
+      title: "Deck",
+      slides: [
+        {
+          objectId: "slide-a",
+          pageElements: [
+            {
+              objectId: "title-a",
+              shape: {
+                placeholder: { type: "TITLE" },
+                text: { textElements: [{ textRun: { content: "Quarterly Plan\n" } }] },
+              },
+            },
+            {
+              objectId: "body-a",
+              shape: {
+                placeholder: { type: "BODY" },
+                text: {
+                  textElements: [
+                    { textRun: { content: "First paragraph\nSecond line\n" } },
+                  ],
+                },
+              },
+            },
+            {
+              objectId: "extra-a",
+              shape: {
+                text: { textElements: [{ textRun: { content: "Extra note" } }] },
+              },
+            },
+          ],
+          slideProperties: {
+            notesPage: {
+              pageElements: [
+                {
+                  objectId: "notes-a",
+                  shape: {
+                    text: {
+                      textElements: [{ textRun: { content: "Speaker note line\n" } }],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        {
+          objectId: "slide-b",
+          pageElements: [
+            {
+              objectId: "title-b",
+              shape: {
+                placeholder: { type: "TITLE" },
+                text: { textElements: [] },
+              },
+            },
+          ],
+        },
+        {
+          objectId: "slide-c",
+          pageElements: [
+            {
+              objectId: "box-1",
+              shape: { text: { textElements: [{ textRun: { content: "Manual title" } }] } },
+            },
+            {
+              objectId: "box-2",
+              shape: { text: { textElements: [{ textRun: { content: "Manual body" } }] } },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(slides).toHaveLength(3);
+    expect(slides.map((s) => s.pageNumber)).toEqual([1, 2, 3]);
+    expect(slides.map((s) => s.slideId)).toEqual(["slide-a", "slide-b", "slide-c"]);
+
+    expect(slides[0]).toEqual({
+      slideId: "slide-a",
+      pageNumber: 1,
+      title: "Quarterly Plan",
+      body: "First paragraph\nSecond line\n\nExtra note",
+      speakerNotes: "Speaker note line",
+      titleObjectId: "title-a",
+      bodyObjectId: "body-a",
+    });
+
+    expect(slides[1]).toEqual({
+      slideId: "slide-b",
+      pageNumber: 2,
+      title: "",
+      body: "",
+      speakerNotes: "",
+      titleObjectId: "title-b",
+      bodyObjectId: null,
+    });
+
+    expect(slides[2]).toEqual({
+      slideId: "slide-c",
+      pageNumber: 3,
+      title: "Manual title",
+      body: "Manual body",
+      speakerNotes: "",
+      titleObjectId: "box-1",
+      bodyObjectId: "box-2",
+    });
   });
 });

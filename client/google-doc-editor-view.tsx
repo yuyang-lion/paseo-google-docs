@@ -2,22 +2,40 @@ import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/c
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import {
+  addSlideRpc,
   commentsRpc,
   readDocRpc,
   saveDocRpc,
   saveSheetRpc,
+  saveSlideRpc,
   type DriveFile,
+  type FileKind,
 } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
+import { applyDocFormatSnippet, type DocFormatAction, type DocSelection } from "./doc-format";
+import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { MarkdownPreview } from "./markdown-preview";
 import { GoogleSheetEditor } from "./sheet-editor";
-import { openExternal } from "./web";
+import { SlideEditor } from "./slide-editor";
+import { GoogleNativeIframe, openExternal } from "./web";
 
-type EditorMode = "edit" | "preview" | "split";
+declare const window:
+  | {
+      addEventListener(type: string, listener: (event: any) => void): void;
+      removeEventListener(type: string, listener: (event: any) => void): void;
+    }
+  | undefined;
+
+type PaperViewMode = "paper" | "split" | "preview" | "embed";
+
+const paperShadow =
+  Platform.OS === "web"
+    ? { boxShadow: "0 1px 3px rgba(60,64,67,0.15), 0 1px 2px rgba(60,64,67,0.08)" }
+    : { elevation: 2 };
 
 function formatCommentTime(iso: string | null): string {
   if (!iso) return "";
@@ -52,8 +70,6 @@ export function GoogleDocEditorView({
   const { width } = useWindowDimensions();
   const compact = width < 760 || Boolean(layout?.compact);
   const settingsState = useSettings(pluginSettings);
-  const defaultMode =
-    settingsState.status === "ready" ? settingsState.values.defaultViewMode : "split";
   const locale = resolveLocale(
     settingsState.status === "ready" ? settingsState.values.uiLanguage : "auto",
   );
@@ -62,20 +78,21 @@ export function GoogleDocEditorView({
   const readDoc = useRpc(readDocRpc);
   const saveDoc = useRpc(saveDocRpc);
   const saveSheet = useRpc(saveSheetRpc);
+  const saveSlide = useRpc(saveSlideRpc);
+  const addSlide = useRpc(addSlideRpc);
   const getComments = useRpc(commentsRpc);
 
   const [titleDraft, setTitleDraft] = useState(file.name);
+  const [titleFocused, setTitleFocused] = useState(false);
   const [contentDraft, setContentDraft] = useState("");
+  const [selection, setSelection] = useState<DocSelection>({ start: 0, end: 0 });
   const [dirty, setDirty] = useState(false);
-  const [mode, setMode] = useState<EditorMode>(() => {
-    if (defaultMode === "preview") return "preview";
-    if (defaultMode === "split") return "split";
-    return "edit";
-  });
+  const [viewMode, setViewMode] = useState<PaperViewMode>("paper");
   const [showComments, setShowComments] = useState(false);
   const loadedKeyRef = useRef<string | null>(null);
   const onTitleChangeRef = useRef(onTitleChange);
   onTitleChangeRef.current = onTitleChange;
+  const handleSaveRef = useRef<() => void>(() => {});
 
   const docQuery = useQuery({
     queryKey: ["paseo-gdocs", "read", file.id],
@@ -89,6 +106,26 @@ export function GoogleDocEditorView({
   });
 
   const data = docQuery.data;
+  const isSheet = data?.fileKind === "sheet";
+  const isSlide = data?.fileKind === "slide";
+  const isInlineEditable = data?.fileKind === "doc" || data?.fileKind === "markdown";
+  const iconKind: FileKind = data?.fileKind ?? file.fileKind;
+
+  const accent = useMemo(() => {
+    if (iconKind === "markdown") {
+      return {
+        main: g.isDark ? g.markdownPurple : "#7B1FA2",
+        soft: g.isDark ? g.markdownPurpleSoft : "#F3E8FD",
+        text: g.isDark ? g.markdownPurple : "#7B1FA2",
+      };
+    }
+    return {
+      main: g.isDark ? g.docsBlue : "#1A73E8",
+      soft: g.isDark ? g.docsBlueSoft : "#E8F0FE",
+      text: g.isDark ? g.docsBlue : "#0B57D0",
+    };
+  }, [g, iconKind]);
+  const accentOn = g.isDark ? "#1F1F1F" : "#FFFFFF";
 
   useEffect(() => {
     if (!data) return;
@@ -97,6 +134,7 @@ export function GoogleDocEditorView({
     loadedKeyRef.current = key;
     setTitleDraft(data.title);
     setContentDraft(data.markdown || data.plainText || "");
+    setSelection({ start: 0, end: 0 });
     setDirty(false);
     if (data.title && data.title !== file.name) {
       onTitleChangeRef.current?.(data.title);
@@ -147,15 +185,104 @@ export function GoogleDocEditorView({
     },
   });
 
-  const isSheet = data?.fileKind === "sheet";
-  const isInlineEditable =
-    data?.fileKind === "doc" || data?.fileKind === "markdown";
+  const saveSlideMutation = useMutation({
+    mutationFn: (input: {
+      documentId: string;
+      slideId: string;
+      title: string;
+      body: string;
+      docTitle?: string;
+    }) => saveSlide(input),
+    onSuccess: async (res) => {
+      if (res.title) {
+        setTitleDraft(res.title);
+        onTitleChangeRef.current?.(res.title);
+      }
+      toast.show(t.slideSaved, { variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "read", file.id] });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : t.slideSaveFailed);
+    },
+  });
+
+  const addSlideMutation = useMutation({
+    mutationFn: (input: { documentId: string; title?: string; body?: string }) =>
+      addSlide(input),
+    onSuccess: async () => {
+      toast.show(t.slideAdded, { variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "read", file.id] });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : t.slideAddFailed);
+    },
+  });
+
+  handleSaveRef.current = () => {
+    if (isInlineEditable && !saveDocMutation.isPending) {
+      saveDocMutation.mutate();
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window?.addEventListener) return;
+    const onKeyDown = (event: any) => {
+      if (
+        (event?.metaKey || event?.ctrlKey) &&
+        String(event?.key ?? "").toLowerCase() === "s"
+      ) {
+        event?.preventDefault?.();
+        handleSaveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const externalUrl = data?.webViewLink || file.webViewLink;
 
   function handleSave() {
     if (!data || !isInlineEditable) return;
     saveDocMutation.mutate();
   }
+
+  function handleFormat(action: DocFormatAction) {
+    if (!isInlineEditable) return;
+    const result = applyDocFormatSnippet(contentDraft, action, selection);
+    setContentDraft(result.content);
+    setSelection(result.selection);
+    setDirty(true);
+    if (viewMode === "preview" || viewMode === "embed") {
+      setViewMode("paper");
+    }
+  }
+
+  const formatActions: Array<{ action: DocFormatAction; label: string }> = [
+    { action: "h1", label: t.editorFmtH1 },
+    { action: "h2", label: t.editorFmtH2 },
+    { action: "h3", label: t.editorFmtH3 },
+    { action: "bold", label: t.editorFmtBold },
+    { action: "italic", label: t.editorFmtItalic },
+    { action: "bulletList", label: t.editorFmtBullet },
+    { action: "numberedList", label: t.editorFmtNumbered },
+    { action: "checklist", label: t.editorFmtChecklist },
+    { action: "quote", label: t.editorFmtQuote },
+    { action: "codeBlock", label: t.editorFmtCode },
+    { action: "table", label: t.editorFmtTable },
+    { action: "divider", label: t.editorFmtDivider },
+  ];
+
+  const viewModes: Array<{ id: PaperViewMode; label: string }> = [
+    { id: "paper", label: t.editorViewPaper },
+    { id: "split", label: t.editorViewSplit },
+    { id: "preview", label: t.editorViewPreview },
+    { id: "embed", label: t.editorViewEmbed },
+  ];
+
+  const lineCount = contentDraft.length === 0 ? 0 : contentDraft.split("\n").length;
+  const statsText = `${contentDraft.length} ${t.editorStatsChars} · ${lineCount} ${t.editorStatsLines}`;
 
   const headerBtnStyle = {
     height: 32,
@@ -168,11 +295,44 @@ export function GoogleDocEditorView({
     justifyContent: "center" as const,
   };
 
-  const primaryBtnStyle = {
-    ...headerBtnStyle,
-    borderColor: g.docsBlue,
-    backgroundColor: g.docsBlue,
+  const paperBaseStyle = {
+    backgroundColor: g.paperBg,
+    borderWidth: 1,
+    borderColor: g.border,
+    borderRadius: 4,
+    paddingVertical: compact ? 24 : 36,
+    paddingHorizontal: compact ? 20 : 44,
+    ...paperShadow,
   };
+
+  const renderPaperInput = () => (
+    <TextInput
+      value={contentDraft}
+      selection={selection}
+      onSelectionChange={(event: any) => {
+        const next = event?.nativeEvent?.selection;
+        if (next) setSelection({ start: Number(next.start ?? 0), end: Number(next.end ?? 0) });
+      }}
+      onChangeText={(value) => {
+        setContentDraft(value);
+        setDirty(true);
+      }}
+      multiline
+      placeholder={t.editorPlaceholder}
+      placeholderTextColor={g.textSecondary}
+      style={{
+        minHeight: compact ? 460 : 488,
+        backgroundColor: "transparent",
+        color: g.textPrimary,
+        padding: 0,
+        borderWidth: 0,
+        fontSize: 15,
+        lineHeight: 25.5,
+        textAlignVertical: "top",
+        ...(data?.fileKind === "markdown" ? { fontFamily: "monospace" } : {}),
+      }}
+    />
+  );
 
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: g.canvasBg }}>
@@ -183,7 +343,7 @@ export function GoogleDocEditorView({
           flexWrap: "wrap",
           alignItems: "center",
           gap: 8,
-          paddingHorizontal: 10,
+          paddingHorizontal: 12,
           paddingVertical: 8,
           backgroundColor: g.headerBg,
           borderBottomWidth: 1,
@@ -197,21 +357,25 @@ export function GoogleDocEditorView({
             height: 32,
             paddingHorizontal: 11,
             borderRadius: 16,
-            backgroundColor: g.docsBlueSoft,
+            backgroundColor: accent.soft,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.docsBlueDark }}>
+          <Text style={{ fontSize: 12.5, fontWeight: "600", color: accent.text }}>
             {t.editorBackToDrive}
           </Text>
         </Pressable>
 
+        <GoogleFileIcon kind={iconKind} size={20} dark={g.isDark} />
+
         <TextInput
           value={titleDraft}
+          onFocus={() => setTitleFocused(true)}
+          onBlur={() => setTitleFocused(false)}
           onChangeText={(value) => {
             setTitleDraft(value);
-            setDirty(true);
+            if (isInlineEditable) setDirty(true);
           }}
           placeholder={t.editorTitlePlaceholder}
           placeholderTextColor={g.textSecondary}
@@ -220,7 +384,7 @@ export function GoogleDocEditorView({
             minWidth: 120,
             height: 32,
             borderWidth: 1,
-            borderColor: g.border,
+            borderColor: titleFocused ? accent.main : g.border,
             borderRadius: 8,
             backgroundColor: g.inputBg,
             color: g.textPrimary,
@@ -230,39 +394,68 @@ export function GoogleDocEditorView({
           }}
         />
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={isSheet || (!dirty && titleDraft.trim() === (data?.title ?? file.name)) || saveDocMutation.isPending}
-          onPress={handleSave}
-          style={{
-            ...primaryBtnStyle,
-            opacity:
-              isSheet ||
+        {isInlineEditable ? (
+          <View
+            style={{
+              height: 24,
+              paddingHorizontal: 8,
+              borderRadius: 12,
+              backgroundColor: dirty ? accent.soft : g.hoverBg,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: "600",
+                color: dirty ? accent.text : g.textSecondary,
+              }}
+            >
+              {dirty ? t.editorStatusUnsaved : t.editorStatusSaved}
+            </Text>
+          </View>
+        ) : null}
+
+        {isInlineEditable ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={
               (!dirty && titleDraft.trim() === (data?.title ?? file.name)) ||
               saveDocMutation.isPending
-                ? 0.5
-                : 1,
-          }}
-        >
-          <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
-            {saveDocMutation.isPending ? t.commonSaving : t.commonSave}
-          </Text>
-        </Pressable>
+            }
+            onPress={handleSave}
+            style={{
+              ...headerBtnStyle,
+              borderColor: accent.main,
+              backgroundColor: accent.main,
+              opacity:
+                (!dirty && titleDraft.trim() === (data?.title ?? file.name)) ||
+                saveDocMutation.isPending
+                  ? 0.5
+                  : 1,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
+              {saveDocMutation.isPending ? t.commonSaving : t.commonSave}
+            </Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           accessibilityRole="button"
           onPress={() => setShowComments((value) => !value)}
           style={{
             ...headerBtnStyle,
-            borderColor: showComments ? g.docsBlue : g.border,
-            backgroundColor: showComments ? g.docsBlueSoft : g.headerBg,
+            borderColor: showComments ? accent.main : g.border,
+            backgroundColor: showComments ? accent.soft : g.headerBg,
           }}
         >
           <Text
             style={{
               fontSize: 12.5,
               fontWeight: "500",
-              color: showComments ? g.docsBlueDark : g.textPrimary,
+              color: showComments ? accent.text : g.textPrimary,
             }}
           >
             {t.editorComments}
@@ -275,7 +468,7 @@ export function GoogleDocEditorView({
           onPress={() => void openExternal(externalUrl)}
           style={headerBtnStyle}
         >
-          <Text style={{ fontSize: 12, fontWeight: "500", color: g.docsBlueDark }}>
+          <Text style={{ fontSize: 12, fontWeight: "500", color: accent.text }}>
             {compact ? t.editorOpenOriginalShort : t.editorOpenOriginal}
           </Text>
         </Pressable>
@@ -314,9 +507,13 @@ export function GoogleDocEditorView({
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => void docQuery.refetch()}
-                    style={primaryBtnStyle}
+                    style={{
+                      ...headerBtnStyle,
+                      borderColor: accent.main,
+                      backgroundColor: accent.main,
+                    }}
                   >
-                    <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
                       {t.commonRetry}
                     </Text>
                   </Pressable>
@@ -325,11 +522,37 @@ export function GoogleDocEditorView({
                     onPress={() => void openExternal(externalUrl)}
                     style={headerBtnStyle}
                   >
-                    <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonOpenOriginal}</Text>
+                    <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+                      {t.commonOpenOriginal}
+                    </Text>
                   </Pressable>
                 </View>
               </View>
             </View>
+          ) : isSlide && data ? (
+            <SlideEditor
+              theme={theme}
+              layout={layout}
+              slides={data.slides ?? []}
+              slidesApiEnabled={data.slidesApiEnabled !== false}
+              slidesApiHint={data.slidesApiHint}
+              onSaveSlide={(input) =>
+                saveSlideMutation.mutateAsync({
+                  documentId: file.id,
+                  slideId: input.slideId,
+                  title: input.title,
+                  body: input.body,
+                  docTitle: titleDraft.trim() || undefined,
+                })
+              }
+              onAddSlide={(input) =>
+                addSlideMutation.mutateAsync({
+                  documentId: file.id,
+                  title: input.title,
+                  body: input.body,
+                })
+              }
+            />
           ) : isSheet && data ? (
             <View style={{ flex: 1, minHeight: 0 }}>
               <GoogleSheetEditor
@@ -345,156 +568,197 @@ export function GoogleDocEditorView({
                 onSave={(sheetTitle, rows) => saveSheetMutation.mutate({ sheetTitle, rows })}
               />
             </View>
-          ) : data ? (
-            <View style={{ flex: 1, minHeight: 0 }}>
-              {isInlineEditable ? (
-                <>
-                  <View
-                    style={{
-                      height: 34,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingHorizontal: 10,
-                      backgroundColor: g.headerBg,
-                      borderBottomWidth: 1,
-                      borderBottomColor: g.border,
-                    }}
-                  >
-                    <Text style={{ fontSize: 11.5, color: g.textSecondary }}>
-                      {data.fileKind === "markdown" ? "Markdown" : t.editorKindDoc}
-                    </Text>
-                    {!compact && defaultMode !== "native" ? (
+          ) : data && isInlineEditable ? (
+            <>
+              <View
+                style={{
+                  marginHorizontal: 16,
+                  marginTop: 10,
+                  borderRadius: 20,
+                  backgroundColor: g.isDark ? "#282A2C" : "#EDF2FA",
+                  overflow: "hidden",
+                }}
+              >
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ height: 40 }}
+                  contentContainerStyle={{ alignItems: "center", gap: 2, paddingHorizontal: 8 }}
+                >
+                  {formatActions.map((item, index) => (
+                    <View key={item.action} style={{ flexDirection: "row", alignItems: "center" }}>
+                      {index === 3 || index === 5 || index === 8 ? (
+                        <Text style={{ fontSize: 12, color: g.borderStrong, paddingHorizontal: 2 }}>
+                          |
+                        </Text>
+                      ) : null}
                       <Pressable
                         accessibilityRole="button"
-                        onPress={() => setMode("split")}
-                        style={{
-                          height: 24,
-                          paddingHorizontal: 9,
-                          borderRadius: 12,
-                          backgroundColor: mode === "split" ? g.docsBlueSoft : "transparent",
-                        }}
+                        onPress={() => handleFormat(item.action)}
+                        style={({ pressed }) => ({
+                          height: 28,
+                          minWidth: 28,
+                          paddingHorizontal: 7,
+                          borderRadius: 14,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: pressed ? accent.soft : "transparent",
+                        })}
                       >
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: mode === "split" ? "600" : "500",
-                            color: mode === "split" ? g.docsBlueDark : g.textSecondary,
-                          }}
-                        >
-                          {t.editorModeSplit}
+                        <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+                          {item.label}
                         </Text>
                       </Pressable>
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setMode("edit")}
-                      style={{
-                        height: 24,
-                        paddingHorizontal: 9,
-                        borderRadius: 12,
-                        backgroundColor: mode === "edit" ? g.docsBlueSoft : "transparent",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: mode === "edit" ? "600" : "500",
-                          color: mode === "edit" ? g.docsBlueDark : g.textSecondary,
-                        }}
-                      >
-                        {t.editorModeEdit}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setMode("preview")}
-                      style={{
-                        height: 24,
-                        paddingHorizontal: 9,
-                        borderRadius: 12,
-                        backgroundColor: mode === "preview" ? g.docsBlueSoft : "transparent",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: mode === "preview" ? "600" : "500",
-                          color: mode === "preview" ? g.docsBlueDark : g.textSecondary,
-                        }}
-                      >
-                        {t.editorModePreview}
-                      </Text>
-                    </Pressable>
-                    <View style={{ flex: 1 }} />
-                    <Text style={{ fontSize: 11, color: g.textSecondary }}>
-                      {dirty ? t.editorDirty : t.editorSynced}
-                    </Text>
-                  </View>
+                    </View>
+                  ))}
 
-                  <View style={{ flex: 1, minHeight: 0, flexDirection: compact || mode !== "split" ? "column" : "row" }}>
-                    {mode !== "preview" ? (
-                      <TextInput
-                        value={contentDraft}
-                        onChangeText={(value) => {
-                          setContentDraft(value);
-                          setDirty(true);
-                        }}
-                        multiline
-                        placeholder={t.editorPlaceholder}
-                        placeholderTextColor={g.textSecondary}
-                        style={{
-                          flex: 1,
-                          minHeight: 0,
-                          backgroundColor: g.paperBg,
-                          color: g.textPrimary,
-                          padding: 14,
-                          fontSize: 13.5,
-                          lineHeight: 21,
-                          textAlignVertical: "top",
-                          fontFamily: "monospace",
-                          ...(mode === "split" && !compact
-                            ? { borderRightWidth: 1, borderRightColor: g.border }
-                            : {}),
-                        }}
-                      />
-                    ) : null}
-                    {mode !== "edit" ? (
-                      <ScrollView
-                        style={{ flex: 1, minHeight: 0, backgroundColor: g.paperBg }}
-                        contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
-                      >
-                        <MarkdownPreview content={contentDraft} theme={theme} />
-                      </ScrollView>
-                    ) : null}
-                  </View>
-                </>
-              ) : (
-                <ScrollView
-                  style={{ flex: 1, backgroundColor: g.paperBg }}
-                  contentContainerStyle={{ padding: 18, paddingBottom: 48, gap: 14 }}
-                >
                   <View
                     style={{
-                      borderRadius: 12,
+                      marginLeft: 8,
+                      height: 30,
+                      borderRadius: 15,
                       borderWidth: 1,
-                      borderColor: g.border,
-                      backgroundColor: g.canvasBg,
-                      padding: 12,
-                      gap: 6,
+                      borderColor: g.borderStrong,
+                      flexDirection: "row",
+                      overflow: "hidden",
                     }}
                   >
-                    <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
-                      {data.fileKind === "slide" ? t.editorSlidePreviewTitle : t.editorFilePreviewTitle}
-                    </Text>
-                    <Text style={{ fontSize: 12, lineHeight: 18, color: g.textSecondary }}>
-                      {t.editorPreviewDesc}
-                    </Text>
+                    {viewModes.map((mode) => {
+                      const active = viewMode === mode.id;
+                      return (
+                        <Pressable
+                          key={mode.id}
+                          accessibilityRole="button"
+                          onPress={() => setViewMode(mode.id)}
+                          style={{
+                            height: 28,
+                            paddingHorizontal: 9,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            backgroundColor: active ? accent.soft : "transparent",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: active ? "600" : "500",
+                              color: active ? accent.text : g.textSecondary,
+                            }}
+                          >
+                            {mode.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
-                  <MarkdownPreview content={data.markdown || data.plainText} theme={theme} />
+
+                  <Text style={{ fontSize: 11.5, color: g.textSecondary, paddingHorizontal: 8 }}>
+                    {statsText}
+                  </Text>
                 </ScrollView>
-              )}
-            </View>
+              </View>
+
+              <View style={{ flex: 1, minHeight: 0, backgroundColor: g.canvasBg }}>
+                {viewMode === "embed" ? (
+                  <View style={{ flex: 1, minHeight: 0 }}>
+                    <View
+                      style={{
+                        margin: 16,
+                        marginBottom: 10,
+                        padding: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: g.border,
+                        backgroundColor: g.paperBg,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, lineHeight: 18, color: g.textSecondary }}>
+                        {t.editorEmbedNotice}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        marginHorizontal: 16,
+                        marginBottom: 16,
+                        borderRadius: 8,
+                        overflow: "hidden",
+                        borderWidth: 1,
+                        borderColor: g.border,
+                      }}
+                    >
+                      <GoogleNativeIframe
+                        url={data.embedUrl}
+                        title={data.title || t.editorEmbedFrameTitle}
+                        frameKey={0}
+                      />
+                    </View>
+                  </View>
+                ) : viewMode === "split" ? (
+                  <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={{
+                      padding: 20,
+                      gap: 14,
+                      flexDirection: compact ? "column" : "row",
+                      alignItems: "flex-start",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <View
+                      style={{
+                        ...paperBaseStyle,
+                        ...(compact
+                          ? { width: "100%" }
+                          : { flex: 1, minWidth: 0, maxWidth: 780 }),
+                        minHeight: 560,
+                      }}
+                    >
+                      {renderPaperInput()}
+                    </View>
+                    <View
+                      style={{
+                        ...paperBaseStyle,
+                        ...(compact
+                          ? { width: "100%" }
+                          : { flex: 1, minWidth: 0, maxWidth: 780 }),
+                        minHeight: 560,
+                      }}
+                    >
+                      <MarkdownPreview content={contentDraft} theme={theme} />
+                    </View>
+                  </ScrollView>
+                ) : (
+                  <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={{ padding: 20, alignItems: "center" }}
+                  >
+                    <View
+                      style={{
+                        ...paperBaseStyle,
+                        width: "100%",
+                        maxWidth: 780,
+                        minHeight: 560,
+                      }}
+                    >
+                      {viewMode === "paper" ? (
+                        renderPaperInput()
+                      ) : (
+                        <MarkdownPreview content={contentDraft} theme={theme} />
+                      )}
+                    </View>
+                  </ScrollView>
+                )}
+              </View>
+            </>
+          ) : data ? (
+            <ScrollView
+              style={{ flex: 1, backgroundColor: g.paperBg }}
+              contentContainerStyle={{ padding: 18, paddingBottom: 48, gap: 14 }}
+            >
+              <MarkdownPreview content={data.markdown || data.plainText} theme={theme} />
+            </ScrollView>
           ) : null}
         </View>
 
@@ -540,7 +804,9 @@ export function GoogleDocEditorView({
             </View>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
               {commentsQuery.isLoading ? (
-                <Text style={{ fontSize: 12, color: g.textSecondary }}>{t.editorCommentsLoading}</Text>
+                <Text style={{ fontSize: 12, color: g.textSecondary }}>
+                  {t.editorCommentsLoading}
+                </Text>
               ) : commentsQuery.isError ? (
                 <View style={{ gap: 8 }}>
                   <Text style={{ fontSize: 12, color: g.googleRed }}>
@@ -557,7 +823,9 @@ export function GoogleDocEditorView({
                   </Pressable>
                 </View>
               ) : (commentsQuery.data?.comments.length ?? 0) === 0 ? (
-                <Text style={{ fontSize: 12, color: g.textSecondary }}>{t.editorCommentsEmpty}</Text>
+                <Text style={{ fontSize: 12, color: g.textSecondary }}>
+                  {t.editorCommentsEmpty}
+                </Text>
               ) : (
                 commentsQuery.data?.comments.map((comment) => (
                   <View
@@ -571,7 +839,14 @@ export function GoogleDocEditorView({
                       gap: 5,
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
+                      }}
+                    >
                       <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
                         {comment.author}
                       </Text>
@@ -587,7 +862,7 @@ export function GoogleDocEditorView({
                           fontSize: 11,
                           color: g.textSecondary,
                           borderLeftWidth: 2,
-                          borderLeftColor: g.docsBlue,
+                          borderLeftColor: accent.main,
                           paddingLeft: 6,
                         }}
                       >

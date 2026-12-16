@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paseo Google Docs & Drive 交互原型 (v0.0.2)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --g-blue: #1A73E8;
+      --g-blue-btn: #0B57D0;
+      --g-docs: #2684FC;
+      --g-sheets: #0F9D58;
+      --g-slides: #F4B400;
+      --g-md: #7B1FA2;
+      --g-shell: #F8FAFD;
+      --g-canvas: #F9FBFD;
+      --g-toolbar: #EDF2FA;
+      --g-search: #E9EEF6;
+      --g-pill: #C2E7FF;
+      --g-border: #E0E3E7;
+      --g-text: #1F1F1F;
+      --g-muted: #5F6368;
+    }
+    body {
+      font-family: "Google Sans", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #E8EAED;
+      color: var(--g-text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .proto-bar {
+      height: 44px;
+      background: #18191C;
+      color: #E8EAED;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 12px;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .proto-group { display: flex; gap: 4px; background: #27292E; padding: 3px; border-radius: 8px; flex-wrap: wrap; }
+    .pbtn {
+      border: none; background: transparent; color: #BDC1C6;
+      padding: 4px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; font-family: inherit;
+    }
+    .pbtn:hover { background: #383B42; color: #fff; }
+    .pbtn.active { background: #E8F0FE; color: #0B57D0; font-weight: 600; }
+    .badge { background: #0B57D0; color: #fff; font-weight: 600; padding: 3px 8px; border-radius: 6px; font-size: 11px; }
+
+    .paseo { flex: 1; display: flex; overflow: hidden; background: #fff; }
+    .paseo-left {
+      width: 26%; min-width: 220px; border-right: 1px solid #E5E7EB;
+      display: flex; flex-direction: column; background: #fff;
+    }
+    .left-top { height: 40px; border-bottom: 1px solid #E5E7EB; display: flex; align-items: center; padding: 0 12px; font-size: 13px; font-weight: 600; background: #FAFAFA; }
+    .left-body { flex: 1; padding: 14px; font-size: 12.5px; line-height: 1.65; color: #3F3F46; display: flex; flex-direction: column; gap: 10px; }
+    .msg { border: 1px solid #E4E4E7; border-radius: 10px; padding: 10px 12px; }
+    .paseo-right { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .rtabs { height: 40px; background: #F8F8F9; border-bottom: 1px solid #E5E7EB; display: flex; align-items: center; padding: 0 10px; gap: 6px; }
+    .rtab { height: 28px; padding: 0 12px; border-radius: 7px; background: #fff; border: 1px solid #E4E4E7; font-size: 12.5px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+    .stage { flex: 1; display: flex; overflow: hidden; position: relative; }
+    .screen { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+    .screen.active { display: flex; }
+
+    /* Screen 1: Auth */
+    .auth-wrap { flex: 1; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; gap: 12px; }
+    .auth-btn { margin-top: 10px; height: 40px; padding: 0 32px; border-radius: 20px; border: none; background: var(--g-blue-btn); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .auth-btn:hover { background: #0842A0; }
+
+    /* Screen 2: Drive */
+    .drive { flex: 1; display: flex; flex-direction: column; background: var(--g-shell); overflow: hidden; }
+    .d-head { height: 56px; padding: 0 14px; display: flex; align-items: center; gap: 12px; }
+    .d-search { flex: 1; max-width: 520px; height: 40px; border-radius: 20px; background: var(--g-search); display: flex; align-items: center; padding: 0 14px; color: var(--g-muted); font-size: 13.5px; }
+    .avatar { width: 32px; height: 32px; border-radius: 50%; background: #5E35B1; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; margin-left: auto; }
+    .d-body { flex: 1; display: flex; overflow: hidden; padding: 0 12px 12px 8px; gap: 8px; }
+    .d-side { width: 196px; flex-shrink: 0; padding: 4px 6px; display: flex; flex-direction: column; gap: 4px; }
+    .new-pill { width: 108px; height: 46px; border-radius: 14px; border: none; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.16); font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 10px; }
+    .nav-row { height: 34px; border-radius: 17px; padding: 0 14px; display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
+    .nav-row.active { background: var(--g-pill); color: #001D35; font-weight: 500; }
+    .d-card { flex: 1; background: #fff; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
+    .d-tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    .d-tbl th { text-align: left; padding: 10px 14px; font-size: 12px; color: var(--g-muted); border-bottom: 1px solid var(--g-border); font-weight: 500; }
+    .d-tbl td { padding: 12px 14px; border-bottom: 1px solid #ECEFF1; cursor: pointer; }
+    .d-tbl tr:hover td { background: #F0F4F9; }
+
+    /* Editors Common */
+    .ed-top { height: 50px; background: #fff; border-bottom: 1px solid var(--g-border); padding: 0 12px; display: flex; align-items: center; gap: 10px; }
+    .back-btn { height: 30px; padding: 0 12px; border-radius: 15px; border: none; background: #E8F0FE; color: #0B57D0; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .fmt-bar { margin: 10px 16px 0; height: 38px; background: var(--g-toolbar); border-radius: 19px; padding: 0 14px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #444746; }
+    .paper-stage { flex: 1; background: var(--g-canvas); overflow-y: auto; padding: 20px; display: flex; justify-content: center; }
+    .a4 { width: 100%; max-width: 740px; min-height: 460px; background: #fff; border: 1px solid #DADCE0; border-radius: 4px; box-shadow: 0 1px 3px rgba(60,64,67,0.15); padding: 36px 44px; font-size: 14.5px; line-height: 1.75; outline: none; }
+
+    /* Sheets */
+    .sheet-tbl { border-collapse: collapse; width: 100%; background: #fff; font-size: 13px; }
+    .sheet-tbl th { background: #F8F9FA; border: 1px solid #DADCE0; color: #5F6368; height: 26px; min-width: 110px; font-weight: 500; }
+    .sheet-tbl td { border: 1px solid #E0E3E7; padding: 6px 8px; outline: none; }
+    .sheet-tbl td:focus { box-shadow: inset 0 0 0 2px var(--g-sheets); background: #F6FBF8; }
+
+    /* Slides */
+    .slides-body { flex: 1; display: flex; background: var(--g-canvas); overflow: hidden; }
+    .filmstrip { width: 176px; border-right: 1px solid var(--g-border); background: var(--g-shell); padding: 12px 10px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+    .thumb { padding: 4px; border-radius: 10px; cursor: pointer; }
+    .thumb.active { background: #FEF7E0; }
+    .thumb-card { aspect-ratio: 16 / 9; background: #fff; border-radius: 6px; border: 2px solid #E0E3E7; padding: 6px; font-size: 9px; }
+    .thumb.active .thumb-card { border-color: var(--g-slides); }
+    .slide-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+    .slide-16x9 { width: 100%; max-width: 720px; aspect-ratio: 16 / 9; background: #fff; border: 1px solid #DADCE0; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 36px 44px; display: flex; flex-direction: column; gap: 14px; }
+  </style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="badge">v0.0.2 原型</span>
+      <div class="proto-group">
+        <button class="pbtn active" id="b0" onclick="go(0)">1. Google 登录</button>
+        <button class="pbtn" id="b1" onclick="go(1)">2. Google Drive</button>
+        <button class="pbtn" id="b2" onclick="go(2)">3. Word (Docs)</button>
+        <button class="pbtn" id="b3" onclick="go(3)">4. Excel (Sheets)</button>
+        <button class="pbtn" id="b4" onclick="go(4)">5. PPT (Slides)</button>
+        <button class="pbtn" id="b5" onclick="go(5)">6. Markdown (.md)</button>
+      </div>
+    </div>
+    <span style="color:#9AA0A6;">Material 3 · RFC 8252 OAuth 2.0 · 零个人隐私数据</span>
+  </div>
+
+  <div class="paseo">
+    <div class="paseo-left">
+      <div class="left-top">Paseo Agent 对话区</div>
+      <div class="left-body">
+        <div class="msg">
+          <strong>v0.0.2 完整闭环：</strong><br/>
+          点击顶部标签切换体验：Google 登录 → Material 3 Drive → Word A4 白纸 / Excel 绿色网格 / PPT 16:9 胶片舞台 / Markdown 紫色画布。
+        </div>
+        <div class="msg" style="background:#F8FAFD;">
+          左侧 AI Agent 同步具备 6 个内置工具：<code>google_docs_list / read / save / create / comments</code> 与 <code>google_sheets_save</code>。
+        </div>
+      </div>
+    </div>
+
+    <div class="paseo-right">
+      <div class="rtabs"><div class="rtab" id="rtabTitle">📄 Google 登录</div></div>
+      <div class="stage">
+        <!-- 1. Auth -->
+        <div class="screen active" id="s0">
+          <div class="auth-wrap">
+            <svg width="48" height="48" viewBox="0 0 48 48">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+            </svg>
+            <h1 style="font-size:22px;font-weight:500;">登录到您的 Google 账号</h1>
+            <p style="font-size:13px;color:#5F6368;">使用 RFC 8252 OAuth 2.0 安全登录（支持远程回环粘贴兜底 &amp; Service Account）</p>
+            <button class="auth-btn" onclick="go(1)">登录</button>
+          </div>
+        </div>
+
+        <!-- 2. Drive -->
+        <div class="screen" id="s1">
+          <div class="drive">
+            <div class="d-head">
+              <strong style="font-size:18px;color:#444746;">▲ Drive</strong>
+              <div class="d-search">🔍 在云端硬盘中搜索</div>
+              <div class="avatar">U</div>
+            </div>
+            <div class="d-body">
+              <div class="d-side">
+                <button class="new-pill" onclick="go(2)">＋ 新建</button>
+                <div class="nav-row active">我的云端硬盘</div>
+                <div class="nav-row">与我共享</div>
+                <div class="nav-row">最近使用</div>
+                <div class="nav-row">已加星标</div>
+                <div class="nav-row">回收站</div>
+              </div>
+              <div class="d-card">
+                <div style="padding:14px 16px;font-size:18px;">我的云端硬盘 › demo-workspace</div>
+                <table class="d-tbl">
+                  <thead><tr><th>名称 ↑</th><th>所有者</th><th>修改日期</th><th>文件大小</th></tr></thead>
+                  <tbody>
+                    <tr onclick="go(2)"><td><span style="color:#2684FC;font-weight:700;">≡</span> Product Architecture Doc</td><td>demo</td><td>今天</td><td>12 KB</td></tr>
+                    <tr onclick="go(3)"><td><span style="color:#0F9D58;font-weight:700;">▦</span> Q4 Release Schedule</td><td>demo</td><td>昨天</td><td>18 KB</td></tr>
+                    <tr onclick="go(4)"><td><span style="color:#F4B400;font-weight:700;">▤</span> Architecture Deck</td><td>demo</td><td>昨天</td><td>1.4 MB</td></tr>
+                    <tr onclick="go(5)"><td><span style="color:#7B1FA2;font-weight:700;">MD</span> README.md</td><td>demo</td><td>今天</td><td>4 KB</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Word -->
+        <div class="screen" id="s2">
+          <div class="ed-top">
+            <button class="back-btn" onclick="go(1)">← 返回 Drive</button>
+            <strong style="color:#2684FC;">≡</strong>
+            <strong>Product Architecture Doc</strong>
+            <span style="margin-left:auto;font-size:12px;color:#137333;background:#E6F4EA;padding:3px 10px;border-radius:12px;">✓ 已保存</span>
+          </div>
+          <div class="fmt-bar">
+            <span>H1</span><span>H2</span><span>H3</span><span>|</span><strong>B</strong><em>I</em><span>|</span><span>• 列表</span><span>- [ ] 待办</span><span>❝ 引用</span><span>&lt;/&gt; 代码</span><span>⊞ 表格</span>
+            <span style="margin-left:auto;color:#1A73E8;font-weight:600;">白纸编辑 | 双纸分屏 | 阅读预览 | Google 嵌入</span>
+          </div>
+          <div class="paper-stage">
+            <div class="a4" contenteditable="true">
+              <h1 style="font-size:22px;margin-bottom:12px;">Product Architecture Doc</h1>
+              <p>居中 A4 白色纸张卡片浮于 <code>#F9FBFD</code> Google Docs 浅灰蓝画布之上，支持 <code>Cmd/Ctrl+S</code> 保存与实时字数统计。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Excel -->
+        <div class="screen" id="s3">
+          <div class="ed-top">
+            <button class="back-btn" style="background:#E6F4EA;color:#0F9D58;" onclick="go(1)">← 返回 Drive</button>
+            <strong style="color:#0F9D58;">▦</strong>
+            <strong>Q4 Release Schedule</strong>
+          </div>
+          <div style="height:34px;background:#fff;border-bottom:1px solid #E0E3E7;display:flex;align-items:center;padding:0 12px;gap:8px;font-size:13px;">
+            <strong style="color:#0F9D58;font-style:italic;">fx</strong><span style="color:#5F6368;">Google Sheets API v4 原地读写</span>
+          </div>
+          <div style="flex:1;overflow:auto;background:#fff;">
+            <table class="sheet-tbl">
+              <thead><tr><th style="min-width:36px;"></th><th>A</th><th>B</th><th>C</th></tr></thead>
+              <tbody>
+                <tr><th>1</th><td contenteditable="true">模块</td><td contenteditable="true">状态</td><td contenteditable="true">版本</td></tr>
+                <tr><th>2</th><td contenteditable="true">RFC 8252 OAuth 回环</td><td contenteditable="true">已完成</td><td contenteditable="true">v0.0.2</td></tr>
+                <tr><th>3</th><td contenteditable="true">Docs / Sheets / Slides / MD</td><td contenteditable="true">已完成</td><td contenteditable="true">v0.0.2</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 5. PPT -->
+        <div class="screen" id="s4">
+          <div class="ed-top">
+            <button class="back-btn" style="background:#FEF7E0;color:#B06000;" onclick="go(1)">← 返回 Drive</button>
+            <strong style="color:#F4B400;">▤</strong>
+            <strong>Architecture Deck</strong>
+          </div>
+          <div class="fmt-bar">
+            <strong style="color:#B06000;">第 1 / 2 页</strong>
+            <span>＋ 新建幻灯片</span><span>← 上一页</span><span>下一页 →</span><span>▶ 放映预览</span><span>保存当前页</span>
+          </div>
+          <div class="slides-body">
+            <div class="filmstrip">
+              <div class="thumb active"><div class="thumb-card"><strong>1. Architecture Overview</strong><div style="color:#5F6368;margin-top:4px;">Paseo Google Docs v0.0.2</div></div></div>
+              <div class="thumb"><div class="thumb-card"><strong>2. Security &amp; OAuth</strong><div style="color:#5F6368;margin-top:4px;">RFC 8252 + PKCE S256</div></div></div>
+            </div>
+            <div class="slide-stage">
+              <div class="slide-16x9">
+                <div contenteditable="true" style="font-size:26px;font-weight:700;outline:none;">Architecture Overview</div>
+                <div contenteditable="true" style="font-size:15px;color:#444746;line-height:1.7;outline:none;">Google Slides API v1 驱动：16:9 缩略图胶片栏 + 居中演示舞台 + 演讲者备注 + 放映模式。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. Markdown -->
+        <div class="screen" id="s5">
+          <div class="ed-top">
+            <button class="back-btn" style="background:#F3E8FD;color:#7B1FA2;" onclick="go(1)">← 返回 Drive</button>
+            <strong style="color:#7B1FA2;">MD</strong>
+            <strong>README.md</strong>
+          </div>
+          <div class="fmt-bar">
+            <span style="color:#7B1FA2;font-weight:600;">Markdown 紫色主题</span><span>|</span><span>H1</span><span>- [ ] 待办</span><span>&lt;/&gt; 代码块</span><span>⊞ 表格</span>
+          </div>
+          <div class="paper-stage">
+            <div class="a4" style="font-family:ui-monospace,monospace;font-size:13.5px;" contenteditable="true"># README.md
+
+- [x] Material 3 Google Drive
+- [x] Docs / Sheets / Slides / Markdown 4-Editor Suite
+- [x] Bilingual EN / zh-CN</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const titles = ['📄 Google 登录', '📁 Google Drive', '📘 Product Architecture Doc', '📗 Q4 Release Schedule', '📙 Architecture Deck', '🟣 README.md'];
+    function go(i) {
+      [0,1,2,3,4,5].forEach(n => {
+        document.getElementById('s'+n).classList.toggle('active', n === i);
+        document.getElementById('b'+n).classList.toggle('active', n === i);
+      });
+      document.getElementById('rtabTitle').textContent = titles[i];
+    }
+  </script>
+</body>
+</html>

@@ -105,6 +105,7 @@ describe("google-auth OAuth loopback (Route A)", () => {
       expect(scope.split(" ")).toContain(expected);
     }
     expect(scope).toContain("https://www.googleapis.com/auth/userinfo.email");
+    expect(scope).toContain("https://www.googleapis.com/auth/presentations");
   });
 
   it("starts loopback server bound to 127.0.0.1 and rejects forged state", async () => {
@@ -364,5 +365,153 @@ describe("OAuth loopback port and bilingual success page", () => {
     expect(html).toContain("You can close this tab and return to Paseo.");
     expect(html).toContain("#0F9D58");
     expect(manager.successHtml(null)).not.toContain("user@example.com");
+  });
+});
+
+describe("auth persistence and self-healing", () => {
+  it("persists signedOut across new GoogleAuthManager instances and clears it on resumeServiceAccount", async () => {
+    const dir = await makeTempDir();
+    const settings = settingsForDir(dir);
+    await writeOAuthClient(dir);
+    const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    await fs.writeFile(
+      settings.serviceAccountPath,
+      JSON.stringify({
+        type: "service_account",
+        client_email: "persist-sa@paseo.iam.gserviceaccount.com",
+        private_key: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
+      }),
+      "utf8",
+    );
+
+    const first = new GoogleAuthManager(() => settings);
+    await first.signOut();
+    const markerPath = path.join(dir, ".signed-out");
+    const markerStat = await fs.stat(markerPath);
+    expect(markerStat.mode & 0o777).toBe(0o600);
+
+    // Even if an old token file reappears, a restarted manager must stay signed out.
+    await fs.writeFile(
+      settings.oauthTokenPath,
+      JSON.stringify({
+        access_token: "stale-access",
+        refresh_token: "stale-refresh",
+        expires_at: Date.now() + 3600_000,
+        email: "stale@example.com",
+      }),
+      "utf8",
+    );
+    const restarted = new GoogleAuthManager(() => settings);
+    const restartedStatus = await restarted.getStatus();
+    expect(restartedStatus.authenticated).toBe(false);
+    expect(restartedStatus.activeMode).toBe("unconfigured");
+    expect(restartedStatus.identity).toBeNull();
+    await expect(restarted.getAccessToken()).rejects.toThrow(/signed out/i);
+
+    const mockedHttpRequest = vi.mocked(httpRequest);
+    mockedHttpRequest.mockImplementation(async (url: string) => {
+      expect(url).toContain("oauth2.googleapis.com/token");
+      return {
+        status: 200,
+        headers: {},
+        body: Buffer.from(
+          JSON.stringify({ access_token: "resumed-sa-token", expires_in: 3600 }),
+          "utf8",
+        ),
+      };
+    });
+    try {
+      const resumed = await restarted.resumeServiceAccount();
+      expect(resumed.mode).toBe("service_account");
+      expect(resumed.identity).toBe("persist-sa@paseo.iam.gserviceaccount.com");
+      await expect(fs.access(markerPath)).rejects.toThrow();
+      const afterResume = await restarted.getStatus();
+      expect(afterResume.authenticated).toBe(true);
+      expect(afterResume.activeMode).toBe("service_account");
+    } finally {
+      mockedHttpRequest.mockReset();
+    }
+  });
+
+  it("clears the persisted signedOut marker after a successful OAuth login", async () => {
+    const dir = await makeTempDir();
+    const settings = settingsForDir(dir);
+    await writeOAuthClient(dir);
+    const manager = new GoogleAuthManager(() => settings);
+    await manager.signOut();
+    const markerPath = path.join(dir, ".signed-out");
+    await expect(fs.access(markerPath)).resolves.toBeUndefined();
+
+    const mockedHttpRequest = vi.mocked(httpRequest);
+    mockedHttpRequest.mockImplementation(async (url: string) => {
+      if (url.includes("oauth2.googleapis.com/token")) {
+        return {
+          status: 200,
+          headers: {},
+          body: Buffer.from(
+            JSON.stringify({
+              access_token: "oauth-access",
+              refresh_token: "oauth-refresh",
+              expires_in: 3600,
+            }),
+            "utf8",
+          ),
+        };
+      }
+      if (url.includes("userinfo")) {
+        return {
+          status: 200,
+          headers: {},
+          body: Buffer.from(JSON.stringify({ email: "oauth-login@example.com" }), "utf8"),
+        };
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+
+    const started = await manager.startOAuthLoopback();
+    try {
+      const state = new URL(started.authUrl).searchParams.get("state") ?? "";
+      const result = await manager.completeOAuthLoopbackManual(
+        started.sessionId,
+        `http://127.0.0.1:43210/oauth/callback?state=${state}&code=code-ok`,
+      );
+      expect(result.ok).toBe(true);
+      expect(result.identity).toBe("oauth-login@example.com");
+      await expect(fs.access(markerPath)).rejects.toThrow();
+      await expect(fs.access(settings.oauthTokenPath)).resolves.toBeUndefined();
+    } finally {
+      manager.cancelOAuthLoopback();
+      mockedHttpRequest.mockReset();
+    }
+  });
+
+  it("auto-clears oauth-token.json on invalid_grant and throws a friendly relogin error", async () => {
+    const dir = await makeTempDir();
+    const settings = settingsForDir(dir);
+    await writeOAuthClient(dir);
+    await fs.writeFile(
+      settings.oauthTokenPath,
+      JSON.stringify({
+        access_token: "expired-access",
+        refresh_token: "revoked-refresh",
+        expires_at: Date.now() - 1000,
+        email: "expired@example.com",
+      }),
+      "utf8",
+    );
+    const manager = new GoogleAuthManager(() => settings);
+    const mockedHttpRequest = vi.mocked(httpRequest);
+    mockedHttpRequest.mockRejectedValue(
+      new Error("Google API HTTP 400: invalid_grant: Token has been expired or revoked."),
+    );
+    try {
+      await expect(manager.getAccessToken(true)).rejects.toThrow(
+        "Google OAuth 登录已过期或被撤销，请重新点击登录。",
+      );
+      await expect(fs.access(settings.oauthTokenPath)).rejects.toThrow();
+      await expect(manager.getAccessToken()).rejects.toThrow(/No Google credentials found/);
+    } finally {
+      mockedHttpRequest.mockReset();
+    }
   });
 });

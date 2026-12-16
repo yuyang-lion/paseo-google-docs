@@ -1,230 +1,60 @@
-import type { CreatableFileKind, DocComment, DriveFile, DriveSection, FileKind, SheetTab } from "../shared/rpc";
+import type { CreatableFileKind, DocComment, DriveFile, DriveSection, FileKind, SheetTab, SlidePage } from "../shared/rpc";
 import type { GoogleAuthManager } from "./google-auth";
 import { httpRequest } from "./http-client";
+import {
+  DOC_MIME,
+  DRIVE_FILE_FIELDS,
+  FOLDER_MIME,
+  MARKDOWN_MIME,
+  SHEET_MIME,
+  SLIDE_MIME,
+  buildDriveListQuery,
+  buildUrls,
+  classifyFileKind,
+  extractDocumentId,
+  friendlyDriveCreateError,
+  normalizeDriveFile,
+  type BuiltDriveListQuery,
+  type RawDriveFile,
+} from "./drive-utils";
+import { extractMarkdownFallback, extractPlainText, type RawGoogleDoc } from "./docs-parser";
+import {
+  createSlideTextBoxRequest,
+  extractSlidesEnableUrl,
+  getShapeTextById,
+  newSlideObjectId,
+  normalizeSlideText,
+  parsePresentationSlides,
+  splitSlidesExportText,
+  type RawPresentation,
+} from "./slides-parser";
+
+export {
+  DRIVE_FILE_FIELDS,
+  SERVICE_ACCOUNT_QUOTA_MESSAGE,
+  buildDriveListQuery,
+  buildUrls,
+  classifyFileKind,
+  escapeDriveQueryValue,
+  extractDocumentId,
+  friendlyDriveCreateError,
+  normalizeDriveFile,
+} from "./drive-utils";
+export type {
+  BuildDriveListQueryInput,
+  BuiltDriveListQuery,
+  RawDriveFile,
+} from "./drive-utils";
+export { extractPlainText, extractMarkdownFallback } from "./docs-parser";
+export type { RawGoogleDoc } from "./docs-parser";
+export { parsePresentationSlides } from "./slides-parser";
+export type { RawPresentation } from "./slides-parser";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 const DOCS_API = "https://docs.googleapis.com/v1";
 const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets";
-
-const FOLDER_MIME = "application/vnd.google-apps.folder";
-const DOC_MIME = "application/vnd.google-apps.document";
-const SHEET_MIME = "application/vnd.google-apps.spreadsheet";
-const SLIDE_MIME = "application/vnd.google-apps.presentation";
-const MARKDOWN_MIME = "text/markdown";
-
-export interface RawDriveFile {
-  id: string;
-  name?: string;
-  mimeType?: string;
-  modifiedTime?: string;
-  webViewLink?: string;
-  parents?: string[];
-  owners?: Array<{ emailAddress?: string; displayName?: string }>;
-  size?: string | number;
-  starred?: boolean;
-  shared?: boolean;
-}
-
-export const DRIVE_FILE_FIELDS =
-  "id,name,mimeType,modifiedTime,webViewLink,parents,owners(displayName,emailAddress),size,starred,shared";
-
-const DRIVE_FILES_FIELDS = `files(${DRIVE_FILE_FIELDS})`;
-
-interface DocsParagraphElement {
-  textRun?: { content?: string };
-}
-
-interface DocsStructuralElement {
-  endIndex?: number;
-  paragraph?: {
-    paragraphStyle?: { namedStyleType?: string };
-    elements?: DocsParagraphElement[];
-  };
-  table?: {
-    tableRows?: Array<{
-      tableCells?: Array<{
-        content?: DocsStructuralElement[];
-      }>;
-    }>;
-  };
-}
-
-interface RawGoogleDoc {
-  documentId?: string;
-  title?: string;
-  revisionId?: string;
-  body?: { content?: DocsStructuralElement[] };
-}
-
-export function extractDocumentId(input: string): string {
-  const trimmed = input.trim();
-  const patterns = [
-    /\/document\/d\/([a-zA-Z0-9_-]+)/,
-    /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/,
-    /\/presentation\/d\/([a-zA-Z0-9_-]+)/,
-    /\/file\/d\/([a-zA-Z0-9_-]+)/,
-    /[?&]id=([a-zA-Z0-9_-]+)/,
-  ];
-  for (const pat of patterns) {
-    const match = trimmed.match(pat);
-    if (match?.[1]) return match[1];
-  }
-  return trimmed;
-}
-
-function classifyFileKind(mimeType: string, name: string): FileKind {
-  if (mimeType === FOLDER_MIME) return "folder";
-  if (mimeType === DOC_MIME) return "doc";
-  if (mimeType === SHEET_MIME) return "sheet";
-  if (mimeType === SLIDE_MIME) return "slide";
-  if (
-    mimeType === MARKDOWN_MIME ||
-    mimeType === "text/x-markdown" ||
-    name.toLowerCase().endsWith(".md") ||
-    name.toLowerCase().endsWith(".markdown")
-  ) {
-    return "markdown";
-  }
-  return "doc";
-}
-
-function buildUrls(id: string, kind: FileKind, fallbackWebLink?: string) {
-  if (kind === "doc") {
-    const edit = `https://docs.google.com/document/d/${id}/edit`;
-    return {
-      webViewLink: fallbackWebLink || edit,
-      embedUrl: `${edit}?embedded=true`,
-      embedMinimalUrl: `${edit}?rm=minimal&embedded=true`,
-    };
-  }
-  if (kind === "sheet") {
-    const edit = `https://docs.google.com/spreadsheets/d/${id}/edit`;
-    return {
-      webViewLink: fallbackWebLink || edit,
-      embedUrl: edit,
-      embedMinimalUrl: `${edit}?rm=minimal`,
-    };
-  }
-  if (kind === "slide") {
-    const edit = `https://docs.google.com/presentation/d/${id}/edit`;
-    return {
-      webViewLink: fallbackWebLink || edit,
-      embedUrl: edit,
-      embedMinimalUrl: `${edit}?rm=minimal`,
-    };
-  }
-  if (kind === "folder") {
-    const url = fallbackWebLink || `https://drive.google.com/drive/folders/${id}`;
-    return { webViewLink: url, embedUrl: url, embedMinimalUrl: url };
-  }
-  // Markdown / regular Drive file
-  const view = fallbackWebLink || `https://drive.google.com/file/d/${id}/view`;
-  const preview = `https://drive.google.com/file/d/${id}/preview`;
-  return {
-    webViewLink: view,
-    embedUrl: preview,
-    embedMinimalUrl: preview,
-  };
-}
-
-export function normalizeDriveFile(raw: RawDriveFile): DriveFile {
-  const mimeType = raw.mimeType ?? "";
-  const name = raw.name ?? "Untitled";
-  const fileKind = classifyFileKind(mimeType, name);
-  const urls = buildUrls(raw.id, fileKind, raw.webViewLink);
-  const owner = raw.owners?.[0];
-  const parsedSize =
-    raw.size === undefined || raw.size === null || raw.size === "" ? Number.NaN : Number(raw.size);
-  return {
-    id: raw.id,
-    name,
-    mimeType,
-    fileKind,
-    isFolder: fileKind === "folder",
-    modifiedTime: raw.modifiedTime ?? null,
-    webViewLink: urls.webViewLink,
-    embedUrl: urls.embedUrl,
-    embedMinimalUrl: urls.embedMinimalUrl,
-    parents: raw.parents ?? [],
-    ownerEmail: owner?.emailAddress ?? null,
-    ownerName: owner?.displayName ?? null,
-    size: Number.isFinite(parsedSize) ? parsedSize : null,
-    starred: Boolean(raw.starred),
-    shared: Boolean(raw.shared),
-  };
-}
-
-export interface BuildDriveListQueryInput {
-  section?: DriveSection;
-  folderId?: string;
-  query?: string;
-  fileKind?: "all" | "doc" | "sheet" | "slide" | "markdown" | "folder";
-  isServiceAccount?: boolean;
-  pageSize?: number;
-  omitRootParent?: boolean;
-}
-
-export interface BuiltDriveListQuery {
-  section: DriveSection;
-  q: string;
-  orderBy: string;
-  pageSize: number;
-  fields: string;
-}
-
-export function escapeDriveQueryValue(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-}
-
-export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): BuiltDriveListQuery {
-  const section: DriveSection = input.section ?? "my-drive";
-  const folderId = (input.folderId ?? "").trim();
-  const queryText = (input.query ?? "").trim();
-  const filterKind = input.fileKind ?? "all";
-  const pageSize = Math.min(Math.max(input.pageSize ?? 80, 1), 100);
-
-  const typeClauseMap: Record<string, string> = {
-    folder: `mimeType = '${FOLDER_MIME}'`,
-    all: `(mimeType = '${FOLDER_MIME}' or mimeType = '${DOC_MIME}' or mimeType = '${SHEET_MIME}' or mimeType = '${SLIDE_MIME}' or mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
-    doc: `mimeType = '${DOC_MIME}'`,
-    sheet: `mimeType = '${SHEET_MIME}'`,
-    slide: `mimeType = '${SLIDE_MIME}'`,
-    markdown: `(mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
-  };
-
-  const clauses: string[] = [];
-  if (section === "trash") {
-    clauses.push("trashed = true");
-  } else if (section === "starred") {
-    clauses.push("trashed = false", "starred = true");
-  } else if (section === "shared") {
-    clauses.push("trashed = false", "sharedWithMe = true");
-  } else if (section === "recent") {
-    clauses.push("trashed = false", `mimeType != '${FOLDER_MIME}'`);
-  } else {
-    clauses.push("trashed = false");
-    if (folderId) {
-      clauses.push(`'${escapeDriveQueryValue(folderId)}' in parents`);
-    } else if (!input.isServiceAccount && !input.omitRootParent) {
-      clauses.push("'root' in parents");
-    }
-  }
-
-  clauses.push(typeClauseMap[filterKind] ?? typeClauseMap.all!);
-  if (queryText) {
-    const escaped = escapeDriveQueryValue(queryText);
-    clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
-  }
-
-  return {
-    section,
-    q: clauses.join(" and "),
-    orderBy: section === "recent" ? "viewedByMeTime desc, modifiedTime desc" : "folder,modifiedTime desc",
-    pageSize,
-    fields: DRIVE_FILES_FIELDS,
-  };
-}
+const SLIDES_API = "https://slides.googleapis.com/v1/presentations";
 
 function parseCsvRows(csvText: string): string[][] {
   const rows: string[][] = [];
@@ -287,70 +117,6 @@ function rowsToMarkdownTable(rows: string[][]): string {
 
 function parseCsvToMarkdownTable(csvText: string): string {
   return rowsToMarkdownTable(parseCsvRows(csvText));
-}
-
-export function extractPlainText(doc: RawGoogleDoc): string {
-  const parts: string[] = [];
-  for (const el of doc.body?.content ?? []) {
-    if (el.paragraph) {
-      for (const pe of el.paragraph.elements ?? []) {
-        if (pe.textRun?.content) parts.push(pe.textRun.content);
-      }
-    } else if (el.table) {
-      for (const row of el.table.tableRows ?? []) {
-        const rowCells: string[] = [];
-        for (const cell of row.tableCells ?? []) {
-          const cellParts: string[] = [];
-          for (const cel of cell.content ?? []) {
-            for (const pe of cel.paragraph?.elements ?? []) {
-              if (pe.textRun?.content) cellParts.push(pe.textRun.content.trim());
-            }
-          }
-          rowCells.push(cellParts.filter(Boolean).join(" "));
-        }
-        parts.push(`${rowCells.join("\t")}\n`);
-      }
-    }
-  }
-  const joined = parts.join("");
-  return joined.endsWith("\n") ? joined.slice(0, -1) : joined;
-}
-
-export function extractMarkdownFallback(doc: RawGoogleDoc): string {
-  const lines: string[] = [];
-  for (const el of doc.body?.content ?? []) {
-    if (el.paragraph) {
-      const style = el.paragraph.paragraphStyle?.namedStyleType ?? "";
-      const text = (el.paragraph.elements ?? [])
-        .map((pe) => pe.textRun?.content ?? "")
-        .join("")
-        .replace(/\n$/, "");
-      if (!text) {
-        lines.push("");
-      } else if (style.startsWith("HEADING_")) {
-        const lvl = Number(style.replace("HEADING_", ""));
-        const hashes = Number.isFinite(lvl) && lvl >= 1 && lvl <= 6 ? "#".repeat(lvl) : "##";
-        lines.push(`${hashes} ${text}`);
-      } else {
-        lines.push(text);
-      }
-    }
-  }
-  return lines.join("\n").trim();
-}
-
-export const SERVICE_ACCOUNT_QUOTA_MESSAGE =
-  "当前为 Service Account（服务账号）模式，Google 不再为服务账号提供个人 Drive 新建配额（仅可编辑已有共享文档，或在 Google Workspace 共享云端硬盘中新建）。请点击右上角头像退出，切换为个人 Google 账号（OAuth 2.0）登录即可正常新建文件。";
-
-export function friendlyDriveCreateError(error: unknown): Error {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  if (
-    /Service Accounts do not have storage quota/i.test(message) ||
-    /storageQuotaExceeded/i.test(message)
-  ) {
-    return new Error(SERVICE_ACCOUNT_QUOTA_MESSAGE);
-  }
-  return error instanceof Error ? error : new Error(message);
 }
 
 export class GoogleDocsApi {
@@ -572,26 +338,83 @@ export class GoogleDocsApi {
     }
 
     if (fileKind === "slide") {
-      const params = new URLSearchParams({ mimeType: "text/plain" });
-      const resp = await httpRequest(
-        `${DRIVE_API}/files/${encodeURIComponent(documentId)}/export?${params.toString()}`,
-        { headers },
-      );
-      const slideText = resp.body.toString("utf8").trim();
-      return {
-        documentId,
-        title: meta.name ?? "Untitled presentation",
-        fileKind,
-        mimeType,
-        revisionId: meta.modifiedTime ?? null,
-        webViewLink: urls.webViewLink,
-        embedUrl: urls.embedUrl,
-        embedMinimalUrl: urls.embedMinimalUrl,
-        plainText: slideText,
-        markdown: slideText || "（空白幻灯片）",
-        editableInline: false,
-        charCount: slideText.length,
-      };
+      try {
+        const slidesResp = await httpRequest(
+          `${SLIDES_API}/${encodeURIComponent(documentId)}`,
+          { headers },
+        );
+        const presentation = JSON.parse(
+          slidesResp.body.toString("utf8"),
+        ) as RawPresentation;
+        const slides = parsePresentationSlides(presentation);
+        const plainText = slides
+          .map((slide) => [slide.title, slide.body].filter(Boolean).join("\n"))
+          .filter(Boolean)
+          .join("\n\n");
+        const markdown = slides
+          .map((slide, index) => {
+            const heading = slide.title || `Slide ${index + 1}`;
+            return `## ${heading}\n\n${slide.body}`.trim();
+          })
+          .join("\n\n---\n\n");
+        return {
+          documentId,
+          title: presentation.title ?? meta.name ?? "Untitled presentation",
+          fileKind,
+          mimeType,
+          revisionId: meta.modifiedTime ?? null,
+          webViewLink: urls.webViewLink,
+          embedUrl: urls.embedUrl,
+          embedMinimalUrl: urls.embedMinimalUrl,
+          plainText,
+          markdown: markdown || plainText,
+          editableInline: false,
+          charCount: plainText.length,
+          slidesApiEnabled: true,
+          slidesApiHint: null,
+          slides,
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const params = new URLSearchParams({ mimeType: "text/plain" });
+        const resp = await httpRequest(
+          `${DRIVE_API}/files/${encodeURIComponent(documentId)}/export?${params.toString()}`,
+          { headers },
+        );
+        const slideText = resp.body.toString("utf8").trim();
+        const pages = splitSlidesExportText(slideText);
+        const slides: SlidePage[] = pages.map((pageText, index) => {
+          const lines = pageText.split("\n");
+          const title = normalizeSlideText(lines[0] ?? "");
+          const body = normalizeSlideText(lines.slice(1).join("\n"));
+          return {
+            slideId: `fallback-slide-${index + 1}`,
+            pageNumber: index + 1,
+            title,
+            body,
+            speakerNotes: "",
+            titleObjectId: null,
+            bodyObjectId: null,
+          };
+        });
+        return {
+          documentId,
+          title: meta.name ?? "Untitled presentation",
+          fileKind,
+          mimeType,
+          revisionId: meta.modifiedTime ?? null,
+          webViewLink: urls.webViewLink,
+          embedUrl: urls.embedUrl,
+          embedMinimalUrl: urls.embedMinimalUrl,
+          plainText: slideText,
+          markdown: slideText || "（空白幻灯片）",
+          editableInline: false,
+          charCount: slideText.length,
+          slidesApiEnabled: false,
+          slidesApiHint: extractSlidesEnableUrl(message),
+          slides,
+        };
+      }
     }
 
     // Default: Google Doc
@@ -1074,6 +897,178 @@ export class GoogleDocsApi {
       },
     );
     return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
+  }
+
+  async saveSlide(input: {
+    documentId: string;
+    slideId: string;
+    title: string;
+    body: string;
+    docTitle?: string;
+  }) {
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const rawResp = await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}`, {
+      headers,
+    });
+    const presentation = JSON.parse(rawResp.body.toString("utf8")) as RawPresentation;
+    const slide = (presentation.slides ?? []).find((item) => item.objectId === input.slideId);
+    if (!slide) {
+      throw new Error("找不到对应的幻灯片页面，可能已被删除或链接已更新。");
+    }
+    const parsedSlide = parsePresentationSlides(presentation).find(
+      (item) => item.slideId === input.slideId,
+    );
+    const requests: Array<Record<string, unknown>> = [];
+
+    const titleObjectId = parsedSlide?.titleObjectId ?? null;
+    if (titleObjectId) {
+      const currentText = getShapeTextById(slide, titleObjectId).replace(/\r\n/g, "\n");
+      if (currentText.length > 0) {
+        requests.push({
+          deleteText: { objectId: titleObjectId, textRange: { type: "ALL" } },
+        });
+      }
+      if (input.title.length > 0) {
+        requests.push({
+          insertText: { objectId: titleObjectId, insertionIndex: 0, text: input.title },
+        });
+      }
+    } else if (input.title.length > 0) {
+      const newTitleId = newSlideObjectId("paseo_title");
+      requests.push(
+        createSlideTextBoxRequest(input.slideId, newTitleId, {
+          x: 457200,
+          y: 274320,
+          width: 8229600,
+          height: 822960,
+        }),
+      );
+      requests.push({
+        insertText: { objectId: newTitleId, insertionIndex: 0, text: input.title },
+      });
+    }
+
+    const bodyObjectId = parsedSlide?.bodyObjectId ?? null;
+    if (bodyObjectId) {
+      const currentText = getShapeTextById(slide, bodyObjectId).replace(/\r\n/g, "\n");
+      if (currentText.length > 0) {
+        requests.push({
+          deleteText: { objectId: bodyObjectId, textRange: { type: "ALL" } },
+        });
+      }
+      if (input.body.length > 0) {
+        requests.push({
+          insertText: { objectId: bodyObjectId, insertionIndex: 0, text: input.body },
+        });
+      }
+    } else if (input.body.length > 0) {
+      const newBodyId = newSlideObjectId("paseo_body");
+      requests.push(
+        createSlideTextBoxRequest(input.slideId, newBodyId, {
+          x: 457200,
+          y: 1371600,
+          width: 8229600,
+          height: 2743200,
+        }),
+      );
+      requests.push({
+        insertText: { objectId: newBodyId, insertionIndex: 0, text: input.body },
+      });
+    }
+
+    if (requests.length > 0) {
+      await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}:batchUpdate`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ requests }),
+      });
+    }
+
+    let finalTitle = presentation.title ?? "Untitled presentation";
+    const trimmedDocTitle = (input.docTitle ?? "").trim();
+    if (trimmedDocTitle && trimmedDocTitle !== presentation.title) {
+      const renameParams = new URLSearchParams({ supportsAllDrives: "true" });
+      await httpRequest(
+        `${DRIVE_API}/files/${encodeURIComponent(documentId)}?${renameParams.toString()}`,
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ name: trimmedDocTitle }),
+        },
+      );
+      finalTitle = trimmedDocTitle;
+    }
+
+    return {
+      documentId,
+      title: finalTitle,
+      slideId: input.slideId,
+      savedAt: new Date().toISOString(),
+    };
+  }
+
+  async addSlide(input: { documentId: string; title?: string; body?: string }) {
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const slideId = `paseo_slide_${stamp}`;
+    const titleObjectId = `paseo_title_${stamp}`;
+    const bodyObjectId = `paseo_body_${stamp}`;
+    const hasTitle = typeof input.title === "string" && input.title.length > 0;
+    const hasBody = typeof input.body === "string" && input.body.length > 0;
+    const placeholderIdMappings: Array<Record<string, unknown>> = [];
+    if (hasTitle) {
+      placeholderIdMappings.push({
+        layoutPlaceholder: { type: "TITLE" },
+        objectId: titleObjectId,
+      });
+    }
+    if (hasBody) {
+      placeholderIdMappings.push({
+        layoutPlaceholder: { type: "BODY" },
+        objectId: bodyObjectId,
+      });
+    }
+    const createSlide: Record<string, unknown> = {
+      objectId: slideId,
+      slideLayoutReference: { predefinedLayout: "TITLE_AND_BODY" },
+    };
+    if (placeholderIdMappings.length > 0) {
+      createSlide.placeholderIdMappings = placeholderIdMappings;
+    }
+    const requests: Array<Record<string, unknown>> = [{ createSlide }];
+    if (hasTitle) {
+      requests.push({
+        insertText: { objectId: titleObjectId, insertionIndex: 0, text: input.title },
+      });
+    }
+    if (hasBody) {
+      requests.push({
+        insertText: { objectId: bodyObjectId, insertionIndex: 0, text: input.body },
+      });
+    }
+    await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}:batchUpdate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ requests }),
+    });
+
+    let pageCount = 1;
+    try {
+      const rawResp = await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}`, {
+        headers,
+      });
+      const presentation = JSON.parse(rawResp.body.toString("utf8")) as RawPresentation;
+      pageCount = presentation.slides?.length ?? 1;
+    } catch {
+      // Best-effort page count; slide creation already succeeded.
+    }
+    return { documentId, slideId, pageCount };
   }
 
   async listComments(rawDocId: string): Promise<{ documentId: string; comments: DocComment[] }> {

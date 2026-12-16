@@ -17,20 +17,13 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import {
-  authStatusRpc,
-  oauthLoopbackCancelRpc,
-  oauthLoopbackStartRpc,
-  oauthLoopbackStatusRpc,
-  resumeServiceAccountRpc,
-  saveCredentialsRpc,
-  signOutRpc,
-} from "../shared/rpc";
+import { authStatusRpc } from "../shared/rpc";
 import { pluginSettings, type GoogleDocsSettings } from "../shared/settings";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
+import { useGoogleAuthFlow } from "./use-google-auth-flow";
 import { openExternal } from "./web";
 
 type ReadySettings = Extract<SettingsState<typeof pluginSettings.schema>, { status: "ready" }>;
@@ -49,12 +42,7 @@ function SettingsEditor({
   const t = useMemo(() => getStrings(locale), [locale]);
 
   const getStatus = useRpc(authStatusRpc);
-  const saveCredentials = useRpc(saveCredentialsRpc);
-  const startLoopback = useRpc(oauthLoopbackStartRpc);
-  const getLoopbackStatus = useRpc(oauthLoopbackStatusRpc);
-  const cancelLoopback = useRpc(oauthLoopbackCancelRpc);
-  const signOut = useRpc(signOutRpc);
-  const resumeServiceAccount = useRpc(resumeServiceAccountRpc);
+  const auth = useGoogleAuthFlow();
 
   const [saJsonText, setSaJsonText] = useState("");
   const [saPathDraft, setSaPathDraft] = useState(settings.values.serviceAccountPath);
@@ -64,11 +52,7 @@ function SettingsEditor({
   );
   const [oauthClientJson, setOauthClientJson] = useState("");
   const [showOAuthClient, setShowOAuthClient] = useState(false);
-  const [loopbackSession, setLoopbackSession] = useState<{
-    sessionId: string;
-    authUrl: string;
-    redirectUri: string;
-  } | null>(null);
+  const [manualCallbackInput, setManualCallbackInput] = useState("");
 
   const viewModeOptions = [
     { label: t.settingsViewModeSplit, value: "split" },
@@ -88,16 +72,6 @@ function SettingsEditor({
     queryFn: () => getStatus({}),
   });
 
-  const loopbackStatusQuery = useQuery({
-    queryKey: ["paseo-gdocs", "loopback-status", loopbackSession?.sessionId],
-    queryFn: () =>
-      getLoopbackStatus({
-        sessionId: loopbackSession?.sessionId ?? "",
-      }),
-    enabled: Boolean(loopbackSession),
-    refetchInterval: loopbackSession ? 1000 : false,
-  });
-
   const invalidateAll = async () => {
     await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
   };
@@ -108,61 +82,6 @@ function SettingsEditor({
     },
     [settings],
   );
-
-  const saveSaMutation = useMutation({
-    mutationFn: () => saveCredentials({ kind: "service_account", jsonText: saJsonText.trim() }),
-    onSuccess: async (res) => {
-      setSaJsonText("");
-      toast.show(
-        res.identity ? `${t.settingsSaVerified}: ${res.identity}` : t.settingsSaVerified,
-        { variant: "success" },
-      );
-      await invalidateAll();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSaveSaFailed);
-    },
-  });
-
-  const saveOAuthClientMutation = useMutation({
-    mutationFn: () => saveCredentials({ kind: "oauth_client", jsonText: oauthClientJson.trim() }),
-    onSuccess: async (res) => {
-      setOauthClientJson("");
-      setShowOAuthClient(false);
-      toast.show(t.settingsOAuthClientSaved, { variant: "success" });
-      void res;
-      await invalidateAll();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSaveOAuthClientFailed);
-    },
-  });
-
-  const signOutMutation = useMutation({
-    mutationFn: () => signOut({}),
-    onSuccess: async () => {
-      setLoopbackSession(null);
-      toast.show(t.settingsSignedOut, { variant: "success" });
-      await invalidateAll();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsSignOutFailed);
-    },
-  });
-
-  const resumeSaMutation = useMutation({
-    mutationFn: () => resumeServiceAccount({}),
-    onSuccess: async (res) => {
-      toast.show(
-        res.identity ? `${t.settingsSaVerified}: ${res.identity}` : t.settingsSaVerified,
-        { variant: "success" },
-      );
-      await invalidateAll();
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : t.settingsResumeFailed);
-    },
-  });
 
   const testConnectionMutation = useMutation({
     mutationFn: () => getStatus({ forceRefresh: true }),
@@ -178,27 +97,6 @@ function SettingsEditor({
     },
   });
 
-  useEffect(() => {
-    const loopbackState = loopbackStatusQuery.data;
-    if (!loopbackSession || !loopbackState) return;
-    if (loopbackState.status === "completed") {
-      const identity = loopbackState.identity;
-      setLoopbackSession(null);
-      toast.show(
-        identity ? `${t.settingsLoopbackSuccess}: ${identity}` : t.settingsLoopbackSuccess,
-        { variant: "success" },
-      );
-      void invalidateAll();
-    } else if (
-      loopbackState.status === "error" ||
-      loopbackState.status === "expired" ||
-      loopbackState.status === "idle"
-    ) {
-      setLoopbackSession(null);
-      toast.error(loopbackState.error || t.settingsLoopbackIncomplete);
-    }
-  }, [loopbackSession?.sessionId, loopbackStatusQuery.data?.status]);
-
   async function handleOAuthLogin() {
     const status = statusQuery.data;
     if (status && !status.oauthClientPresent) {
@@ -206,20 +104,42 @@ function SettingsEditor({
       toast.show(t.settingsNeedOAuthClientToast, { variant: "info" });
       return;
     }
-    try {
-      const res = await startLoopback({});
-      setLoopbackSession(res);
-      await openExternal(res.authUrl);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (/oauth client|credentials/i.test(message)) setShowOAuthClient(true);
-      toast.error(message);
+    const result = await auth.startLoopback();
+    if (!result.ok && result.error && /oauth client|credentials/i.test(result.error)) {
+      setShowOAuthClient(true);
     }
   }
 
   function handleCancelLoopback() {
-    setLoopbackSession(null);
-    void cancelLoopback({}).catch(() => {});
+    setManualCallbackInput("");
+    auth.cancelLoopback();
+  }
+
+  async function handleSaveOAuthClient() {
+    if (!oauthClientJson.trim() || auth.saveOAuthClientMutation.isPending) return;
+    try {
+      await auth.saveOAuthClientMutation.mutateAsync(oauthClientJson);
+      setOauthClientJson("");
+      setShowOAuthClient(false);
+      await auth.startLoopback();
+    } catch {
+      // Hook mutation already surfaced the error toast.
+    }
+  }
+
+  async function handleSubmitManualCallback() {
+    const ok = await auth.submitManualCallback(manualCallbackInput);
+    if (ok) setManualCallbackInput("");
+  }
+
+  async function handleSaveServiceAccount() {
+    if (!saJsonText.trim() || auth.saveServiceAccountMutation.isPending) return;
+    try {
+      await auth.saveServiceAccountMutation.mutateAsync(saJsonText);
+      setSaJsonText("");
+    } catch {
+      // Hook mutation already surfaced the error toast.
+    }
   }
 
   function handleSaveLoopbackPort() {
@@ -306,18 +226,22 @@ function SettingsEditor({
               label={t.settingsSignOutLabel}
               hint={t.settingsSignOutHint}
               actionLabel={
-                signOutMutation.isPending ? t.settingsSigningOut : t.settingsSignOutAction
+                auth.signOutMutation.isPending
+                  ? t.settingsSigningOut
+                  : t.settingsSignOutAction
               }
-              onPress={() => signOutMutation.mutate()}
+              onPress={() => auth.signOutMutation.mutate()}
             />
           ) : status?.serviceAccountPresent ? (
             <SettingsAction
               label={t.settingsResumeLabel}
               hint={t.settingsResumeHint}
               actionLabel={
-                resumeSaMutation.isPending ? t.settingsResuming : t.settingsResumeAction
+                auth.resumeServiceAccountMutation.isPending
+                  ? t.settingsResuming
+                  : t.settingsResumeAction
               }
-              onPress={() => resumeSaMutation.mutate()}
+              onPress={() => auth.resumeServiceAccountMutation.mutate()}
             />
           ) : null}
         </SettingsCard>
@@ -340,7 +264,7 @@ function SettingsEditor({
             {t.settingsOAuthDesc}
           </Text>
 
-          {loopbackSession ? (
+          {auth.waitingSession ? (
             <View
               style={{
                 borderRadius: 10,
@@ -357,7 +281,7 @@ function SettingsEditor({
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => void openExternal(loopbackSession.authUrl)}
+                  onPress={() => void openExternal(auth.waitingSession!.authUrl)}
                   style={btnStyle}
                 >
                   <Icon name="ExternalLink" size={13} color={g.docsBlue} />
@@ -369,6 +293,34 @@ function SettingsEditor({
                   <Text style={{ fontSize: 12, color: g.textPrimary }}>{t.authCancelLogin}</Text>
                 </Pressable>
               </View>
+              <View style={{ borderTopWidth: 1, borderTopColor: g.border, paddingTop: 8, gap: 6 }}>
+                <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
+                  {t.authRemoteHint}
+                </Text>
+                <TextInput
+                  value={manualCallbackInput}
+                  onChangeText={setManualCallbackInput}
+                  placeholder={t.authManualPlaceholder}
+                  placeholderTextColor={g.textSecondary}
+                  style={{ ...inputStyle, minHeight: 56, textAlignVertical: "top", fontFamily: "monospace" }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!manualCallbackInput.trim() || auth.manualCompleting}
+                  onPress={() => void handleSubmitManualCallback()}
+                  style={[
+                    primaryBtnStyle,
+                    !manualCallbackInput.trim() || auth.manualCompleting ? { opacity: 0.5 } : null,
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
+                    {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+                  </Text>
+                </Pressable>
+              </View>
+              {auth.loopbackError ? (
+                <Text style={{ fontSize: 11.5, color: g.googleRed }}>{auth.loopbackError}</Text>
+              ) : null}
             </View>
           ) : (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -417,17 +369,17 @@ function SettingsEditor({
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={!oauthClientJson.trim() || saveOAuthClientMutation.isPending}
-                  onPress={() => saveOAuthClientMutation.mutate()}
+                  disabled={!oauthClientJson.trim() || auth.saveOAuthClientMutation.isPending}
+                  onPress={() => void handleSaveOAuthClient()}
                   style={[
                     primaryBtnStyle,
-                    !oauthClientJson.trim() || saveOAuthClientMutation.isPending
+                    !oauthClientJson.trim() || auth.saveOAuthClientMutation.isPending
                       ? { opacity: 0.5 }
                       : null,
                   ]}
                 >
                   <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
-                    {saveOAuthClientMutation.isPending
+                    {auth.saveOAuthClientMutation.isPending
                       ? t.commonSaving
                       : t.settingsOAuthSaveClient}
                   </Text>
@@ -574,16 +526,18 @@ function SettingsEditor({
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Pressable
               accessibilityRole="button"
-              disabled={!saJsonText.trim() || saveSaMutation.isPending}
-              onPress={() => saveSaMutation.mutate()}
+              disabled={!saJsonText.trim() || auth.saveServiceAccountMutation.isPending}
+              onPress={() => void handleSaveServiceAccount()}
               style={[
                 primaryBtnStyle,
-                !saJsonText.trim() || saveSaMutation.isPending ? { opacity: 0.5 } : null,
+                !saJsonText.trim() || auth.saveServiceAccountMutation.isPending
+                  ? { opacity: 0.5 }
+                  : null,
               ]}
             >
               <Icon name="Check" size={13} color={g.textOnPrimary} />
               <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
-                {saveSaMutation.isPending
+                {auth.saveServiceAccountMutation.isPending
                   ? t.settingsVerifyingSaving
                   : t.settingsVerifySaveJson}
               </Text>

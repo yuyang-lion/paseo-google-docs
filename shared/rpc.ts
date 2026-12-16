@@ -35,6 +35,18 @@ export const sheetTabSchema = z.object({
 
 export type SheetTab = z.infer<typeof sheetTabSchema>;
 
+export const slidePageSchema = z.object({
+  slideId: z.string(),
+  pageNumber: z.number().int(),
+  title: z.string(),
+  body: z.string(),
+  speakerNotes: z.string(),
+  titleObjectId: z.string().nullable(),
+  bodyObjectId: z.string().nullable(),
+});
+
+export type SlidePage = z.infer<typeof slidePageSchema>;
+
 export const docCommentReplySchema = z.object({
   author: z.string(),
   content: z.string(),
@@ -84,26 +96,6 @@ export const saveCredentialsRpc = defineRpc({
   }),
 });
 
-export const oauthStartRpc = defineRpc({
-  name: "gdocs.oauth-start",
-  input: z.object({}),
-  output: z.object({
-    authUrl: z.string(),
-  }),
-});
-
-export const oauthExchangeRpc = defineRpc({
-  name: "gdocs.oauth-exchange",
-  input: z.object({
-    codeOrUrl: z.string().min(4),
-  }),
-  output: z.object({
-    ok: z.boolean(),
-    hasRefreshToken: z.boolean(),
-    message: z.string(),
-  }),
-});
-
 export const driveSectionSchema = z.enum(["my-drive", "shared", "recent", "starred", "trash"]);
 export type DriveSection = z.infer<typeof driveSectionSchema>;
 
@@ -143,6 +135,9 @@ export const readDocRpc = defineRpc({
     sheetsApiEnabled: z.boolean().optional(),
     sheetsApiHint: z.string().nullable().optional(),
     sheetTabs: z.array(sheetTabSchema).optional(),
+    slidesApiEnabled: z.boolean().optional(),
+    slidesApiHint: z.string().nullable().optional(),
+    slides: z.array(slidePageSchema).optional(),
   }),
 });
 
@@ -301,4 +296,35 @@ export const fileActionRpc = defineRpc({
     name: z.string().optional(),
   }),
   output: driveFileSchema,
+});
+
+export const saveSlideRpc = defineRpc({
+  name: "gdocs.save-slide",
+  input: z.object({
+    documentId: z.string().min(1),
+    slideId: z.string().min(1),
+    title: z.string(),
+    body: z.string(),
+    docTitle: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    slideId: z.string(),
+    savedAt: z.string(),
+  }),
+});
+
+export const addSlideRpc = defineRpc({
+  name: "gdocs.add-slide",
+  input: z.object({
+    documentId: z.string().min(1),
+    title: z.string().optional(),
+    body: z.string().optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    slideId: z.string(),
+    pageCount: z.number().int(),
+  }),
 });

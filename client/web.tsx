@@ -1,5 +1,8 @@
-import { createElement, type ReactElement } from "react";
+import { useSettings } from "@getpaseo/plugin/client";
+import { createElement, useMemo, type ReactElement } from "react";
 import { Linking, Platform, Text, View } from "react-native";
+import { pluginSettings } from "../shared/settings";
+import { getStrings, resolveLocale } from "./i18n";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 declare const window: { open(url: string, target: string, features: string): unknown };
@@ -29,11 +32,17 @@ export function GoogleNativeIframe({
   title: string;
   frameKey: number;
 }) {
+  const settingsState = useSettings(pluginSettings);
+  const locale = resolveLocale(
+    settingsState.status === "ready" ? settingsState.values.uiLanguage : "auto",
+  );
+  const t = useMemo(() => getStrings(locale), [locale]);
+
   if (!isWebPlatform) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
         <Text style={{ fontSize: 13.5, color: "#5F6368", textAlign: "center" }}>
-          移动端请点击右上角「原网页打开」进入 Google 原生编辑页面，或切换到「快速预览 / 源码编辑」。
+          {t.webNativeIframeMobileHint}
         </Text>
       </View>
     );
