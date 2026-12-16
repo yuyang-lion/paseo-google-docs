@@ -14,6 +14,7 @@ import {
 import { exportFileRpc, previewFileRpc, type DriveFile } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
+import { DocRevisionsModal } from "./doc-revisions-modal";
 import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
@@ -76,6 +77,7 @@ export function FilePreviewView({
   const exportFile = useRpc(exportFileRpc);
 
   const [exporting, setExporting] = useState(false);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -88,6 +90,11 @@ export function FilePreviewView({
 
   const data = previewQuery.data;
   const openUrl = data?.webViewLink || file.webViewLink;
+  const revisionTargetFile: DriveFile = {
+    ...file,
+    name: data?.title || file.name,
+    webViewLink: openUrl,
+  };
 
   useEffect(() => {
     setZoom(1);
@@ -516,6 +523,15 @@ export function FilePreviewView({
         </Text>
         <Pressable
           accessibilityRole="button"
+          onPress={() => setRevisionsOpen(true)}
+          style={headerBtnStyle}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {t.revisionsButton}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
           disabled={exporting}
           onPress={() => void handleExport()}
           style={{ ...headerBtnStyle, opacity: exporting ? 0.5 : 1 }}
@@ -536,6 +552,12 @@ export function FilePreviewView({
         {openButton}
       </View>
       {renderBody()}
+      <DocRevisionsModal
+        file={revisionsOpen ? revisionTargetFile : null}
+        g={g}
+        t={t}
+        onClose={() => setRevisionsOpen(false)}
+      />
     </View>
   );
 }

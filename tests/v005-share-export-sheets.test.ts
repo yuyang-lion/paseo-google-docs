@@ -547,7 +547,7 @@ describe("Sheets worksheet tabs and CSV helpers", () => {
 });
 
 describe("Agent tools v0.0.5 sharing and i18n", () => {
-  it("exports 11 tools and google_drive_share handles list/add/remove", async () => {
+  it("exports 12 tools and google_drive_share handles list/add/remove", async () => {
     const api = {
       listFiles: vi.fn(),
       readDocument: vi.fn(),
@@ -576,9 +576,10 @@ describe("Agent tools v0.0.5 sharing and i18n", () => {
         fileId: "file-1",
         permissionId: "p-1",
       })),
+      listRevisions: vi.fn(),
     } as unknown as GoogleDocsApiType;
     const tools = createGoogleDocsAgentTools(api);
-    expect(tools).toHaveLength(11);
+    expect(tools).toHaveLength(12);
     const shareTool = tools.find((tool) => tool.name === "google_drive_share")!;
     expect(shareTool).toBeTruthy();
 

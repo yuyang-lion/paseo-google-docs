@@ -1,6 +1,6 @@
-# Paseo Google Docs & Drive 用户使用手册（v0.0.2）
+# Paseo Google Docs & Drive 用户使用手册（v0.0.6）
 
-欢迎使用 **Google Docs & Drive for Paseo**！本插件将 Material 3 风格的 **Google Drive** 及 **Google Docs（Word）、Google Sheets（Excel）、Google Slides（PPT）、Markdown（`.md`）** 编辑器直接集成到 Paseo 右侧面板中，并同步赋能左侧 AI Agent 读写云端文档。
+欢迎使用 **Google Docs & Drive for Paseo**！本插件将 Material 3 风格的 **Google Drive**、**Google Docs / Sheets / Slides / Markdown** 编辑器以及 **PDF / 图片 / 文本安全预览** 完整集成到 Paseo 右侧面板中，并同步赋能左侧 AI Agent 通过 **12 个内置工具** 深度协同云端文档。
 
 ---
 
@@ -8,7 +8,7 @@
 
 1. 从 `plugins.paseo.sh` 搜索 **`Google Docs & Drive`** 安装，或命令行安装：
    ```bash
-   paseo plugin install https://github.com/yuyang-lion/paseo-google-docs
+   paseo plugin install git:yuyang-lion/paseo-google-docs
    ```
 2. 任意工作区中通过以下任一方式打开：
    - 点击右侧面板 **`+`** 菜单 → **`Google Docs`**
@@ -18,50 +18,52 @@
 
 ---
 
-## 二、首次登录（一次授权，永久免重登）
+## 二、首次登录与 API 体检
 
-### 方式 A：个人 Google 账号一键登录（推荐，支持完整新建与个人 5TB/15GB 配额）
+### 方式 A：个人 Google 账号一键登录（推荐，支持完整新建与个人存储配额）
 1. 打开插件进入 **Google 认证页**，点击蓝色 **「登录」** 按钮；
-2. 如为首次使用，按页面展开的 **3 步指引** 获取免费的 Google Cloud 桌面应用 OAuth JSON：
-   - 点击快捷按钮打开 [Google Cloud 凭据页](https://console.cloud.google.com/apis/credentials)；
-   - 在 **OAuth 同意屏幕 → 测试用户** 中添加您的 Gmail 邮箱；
-   - 点击 **+ 创建凭据 → OAuth 客户端 ID → 应用类型选「桌面应用 (Desktop app)」→ 下载 JSON**，复制内容粘贴进输入框点击 **「保存并继续登录」**；
-3. 系统浏览器自动打开 Google 授权页，点允许授权：
-   - **本机桌面端用户**：浏览器直接显示 **「✓ 登录成功」**，Paseo 右侧面板 1 秒内自动进入 Google Drive；
-   - **远程服务器用户（如 Mac 连远端 Linux）**：若浏览器回跳 `127.0.0.1` 显示无法访问，将浏览器地址栏完整链接复制粘贴到 Paseo 等待卡片底部的输入框，点 **「提交完成登录」** 即可（也可在设置中固定「OAuth 回调端口」配合 `ssh -L` 实现 0 粘贴自动跳转）。
+2. 如为首次使用，按页面展开的 **3 步指引** 获取 Google Cloud 桌面应用 OAuth JSON：
+   - 打开 [Google Cloud 凭据页](https://console.cloud.google.com/apis/credentials)，启用 **Google Drive API / Docs API / Sheets API / Slides API**；
+   - 在 **OAuth 同意屏幕 → 测试用户** 添加 Gmail 邮箱；
+   - 创建 **OAuth 客户端 ID（桌面应用）** 并粘贴 JSON，点 **「保存并继续登录」**；
+3. 系统浏览器完成授权后自动回到 Paseo；远程服务器用户可直接粘贴浏览器地址栏回调 URL 兜底，或在设置页配置固定「OAuth 回调端口」配合 `ssh -L` 自动回跳。
 
-### 方式 B：Service Account 服务账号登录（适合团队共享文件夹 / 无头服务器）
-- 展开登录页底部的 **「使用已有 Service Account 一键登录」**，粘贴 Google Cloud 服务账号 JSON，并把目标 Google Drive 文件夹共享给服务账号邮箱即可。
-- *注意：Google 已将个人 Gmail 下的服务账号存储配额设为 0 GB，Service Account 模式下可浏览并编辑已有共享文档，新建文件请切换为方式 A（个人 Google 账号）。*
+### 方式 B：Service Account 服务账号登录（团队共享文件夹 / 无头服务器）
+- 展开登录页底部的 Service Account 入口粘贴 JSON，并将目标共享文件夹共享给服务账号邮箱。
+
+### 一键 Google API 体检
+- 在 **设置 → Google Docs** 或 Drive 右上角头像菜单点击 **「API 状态体检」**，可并行检测 Drive / Docs / Sheets / Slides 四大 API 状态与延迟；若某项未启用，点击附带链接直达 GCP 控制台一键开启。
 
 ---
 
-## 三、Google Drive 与四大编辑器使用指南
+## 三、Google Drive 与全套工作台使用指南
 
-### 1. Material 3 Google Drive 浏览与管理
-- **顶部栏**：实时全文/标题搜索、手动刷新、紫色用户头像（点击查看账号、跳转设置或 **退出登录**）；
-- **左侧导航**：`+ 新建`（文件夹 / Google 文档 / Google 表格 / Google 幻灯片 / Markdown `.md`）、`我的云端硬盘`、`与我共享`、`最近使用`、`已加星标`、`回收站` 与底部真实存储空间进度条；
-- **主文件区**：支持面包屑逐级返回、类型筛选胶囊、列表/网格切换，以及每行 `⋮` 菜单（打开、在 Chrome 打开原版 Google、重命名、星标、移至回收站/还原）。
+### 1. Material 3 Google Drive 文件管理
+- **搜索、筛选与排序**：实时标题/全文搜索，支持 5 大视图、面包屑钻取、全类型筛选（Docs/Sheets/Slides/Markdown/PDF/图片/Office/其他）、按修改时间/名称/大小升降序（视图与排序偏好自动持久化）以及大目录「加载更多」分页。
+- **上传与整理**：Web 端支持直接**拖拽文件**到列表区或点「上传文件」（最高 10 MB）；单文件 `⋮` 菜单支持打开、Chrome 打开原版、共享权限、移动到目录、创建副本、复制链接、重命名、星标、移至回收站/还原与回收站二次确认「永久删除」。
+- **多选批量操作**：点击工具栏 **「多选」** 即可勾选多项，一键执行批量移动、批量加星、批量移入回收站、批量还原或批量永久删除。
 
 ### 2. Google Docs（Word）与 Markdown（`.md`）纸张编辑器
-- **A4 白纸画布**：支持 **白纸编辑 / 双纸分屏 / 阅读预览 / Google 原页嵌入** 四种视图自由切换；
-- **快捷排版工具栏**：一键插入 `H1/H2/H3`、粗体、斜体、无序/有序列表、`- [ ]` 待办清单、引用、代码块、表格与分割线；
-- **快捷键与协作**：支持 `Cmd/Ctrl + S` 一键保存回云端、实时字数与行数统计、查看文档评论与回复、以及右上角 **`↗ 在浏览器打开原版 Google`**。
+- **A4 白纸画布 & 样式写回**：支持白纸编辑 / 双纸分屏 / 阅读预览 / Google 原页嵌入；保存时将 Markdown 标题、粗体/斜体/删除线、列表/待办、引用、代码块与安全链接无损转换为原生 Google Docs 样式。
+- **数据安全三保险**：
+  - **富文本保护 + 安全追加**：含图片/表格/公式的文档顶部会显示琥珀色提醒，保存前二次确认，也可点 **「安全追加」** 在文末无损追加 Markdown 章节；
+  - **乐观锁冲突解决**：云端版本变更时弹窗选择重新加载最新云端或强制覆盖；
+  - **防丢字与草稿恢复**：实时同步 Paseo Tab 修改标记、离开二次确认（支持「保存并离开」）、每 800ms 自动本地草稿备份（保留 7 天）。
+- **效率工具**：`Cmd/Ctrl+F` 查找与替换（支持区分大小写、逐项/全部替换）、**文档大纲（TOC）** 一键跳转标题、**版本历史**弹窗、**互动评论抽屉**（新建/回复/标记解决/重开）、多格式导出（PDF/DOCX/MD）、共享弹窗及一键 **「复制给 Agent」**。
 
 ### 3. Google Sheets（Excel）电子表格编辑器
-- 绿色主题表格网格，支持 `A/B/C` 列头、行号、`fx` 公式栏、原地编辑单元格、增删行列、多 Sheet 标签切换与 Sheets API v4 实时写回。
-- 若 GCP 项目尚未启用 Sheets API，顶部会自动降级为 CSV 只读预览并提供一键启用链接。
+- 绿色主题网格、`A/B/C` 列头、`fx` 公式栏、行列增删、工作表 Tab 新建/重命名/删除（末页保护）；
+- 支持 **CSV/TSV 粘贴导入** 与 **CSV 导出**、Web 端 `Tab`/`Shift+Tab`/`Enter`/`Shift+Enter` 键盘网格导航、多格式导出（XLSX/CSV/PDF）以及统一 `Cmd/Ctrl+S` 与「保存并离开」。
 
 ### 4. Google Slides（PPT）演示文稿工作台
-- 琥珀黄主题三栏工作台：左侧 **16:9 缩略图胶片栏**、中央 **16:9 白色演示画布**、底部 **演讲者备注栏**；
-- 支持 **`+ 新建幻灯片`**、逐页编辑标题与正文并保存回云端、以及 **`▶ 放映预览`** 全画布翻页模式。
-- 若 GCP 项目尚未启用 Slides API，顶部黄色横幅会提供一键启用链接，启用后返回 Drive 重开即可编辑。
+- 琥珀黄 16:9 缩略图胶片栏 + 16:9 演示舞台 + **可编辑演讲者备注写回** + 放映预览模式；
+- 支持新建页面、保存写回、上移/下移页序、删除当前页（末页保护）、导出 PDF/PPTX 以及统一 `Cmd/Ctrl+S` 与「保存并离开」。
+
+### 5. 全类型文件安全预览
+- 在 Drive 点击 PDF、图片或纯文本/代码文件自动进入面板内只读预览（PDF Blob iframe、图片适应窗口/自由缩放且隔离 SVG 脚本、文本代码纸张），并支持查看版本历史与一键下载原文件。
 
 ---
 
-## 四、设置与 AI Agent 协同
-在 **Paseo 设置 → Plugins → Google Docs** 可配置：
-- **界面语言**：自动跟随系统 / 简体中文 / English；
-- **默认打开文件夹 ID** 与 **默认编辑器视图模式**；
-- **OAuth 回调端口**：默认 `0`（自动随机端口），远程开发机可设为固定端口配合 SSH 转发；
-- **AI Agent 工具开关**：默认开启，交互式 Agent 自动获得 `google_docs_list`、`google_docs_read`、`google_docs_save`、`google_sheets_save`、`google_docs_create`、`google_docs_comments`。
+## 四、设置与 12 个 AI Agent 工具
+在 **Paseo 设置 → Plugins → Google Docs** 可配置界面语言（自动/简体中文/English）、默认文件夹、OAuth 固定端口、API 一键体检与 Agent 工具开关。开启后左侧交互式 Agent 自动获得 **12 个工具**：
+`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_docs_revisions`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share`。

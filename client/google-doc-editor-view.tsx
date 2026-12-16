@@ -27,7 +27,10 @@ import {
   LeaveConfirmModal,
   RichConfirmModal,
 } from "./doc-editor-modals";
+import { DocFindBar } from "./doc-find-bar";
 import { applyDocFormatSnippet, type DocFormatAction, type DocSelection } from "./doc-format";
+import { extractMarkdownHeadings, type DocHeadingItem } from "./doc-outline";
+import { DocOutlinePopover } from "./doc-outline-popover";
 import {
   clearDraft,
   readDraft,
@@ -39,6 +42,7 @@ import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
 import { MarkdownPreview } from "./markdown-preview";
+import { DocRevisionsModal } from "./doc-revisions-modal";
 import { ShareModal } from "./share-modal";
 import { GoogleSheetEditor } from "./sheet-editor";
 import { SlideEditor } from "./slide-editor";
@@ -124,6 +128,9 @@ export function GoogleDocEditorView({
   const [appendOpen, setAppendOpen] = useState(false);
   const [appendText, setAppendText] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const loadedKeyRef = useRef<string | null>(null);
@@ -469,17 +476,28 @@ export function GoogleDocEditorView({
   useEffect(() => {
     if (typeof window === "undefined" || !window?.addEventListener) return;
     const onKeyDown = (event: any) => {
-      if (
-        (event?.metaKey || event?.ctrlKey) &&
-        String(event?.key ?? "").toLowerCase() === "s"
-      ) {
+      const key = String(event?.key ?? "").toLowerCase();
+      if ((event?.metaKey || event?.ctrlKey) && key === "s") {
         event?.preventDefault?.();
         handleSaveRef.current();
+        return;
+      }
+      if ((event?.metaKey || event?.ctrlKey) && key === "f") {
+        if (isInlineEditable) {
+          event?.preventDefault?.();
+          setFindOpen(true);
+        }
+        return;
+      }
+      if (key === "escape" && (findOpen || outlineOpen)) {
+        event?.preventDefault?.();
+        setFindOpen(false);
+        setOutlineOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [isInlineEditable, findOpen, outlineOpen]);
 
   const externalUrl = data?.webViewLink || file.webViewLink;
   const shareTargetFile: DriveFile = data
@@ -637,6 +655,7 @@ export function GoogleDocEditorView({
 
   const lineCount = contentDraft.length === 0 ? 0 : contentDraft.split("\n").length;
   const statsText = `${contentDraft.length} ${t.editorStatsChars} · ${lineCount} ${t.editorStatsLines}`;
+  const headings = useMemo(() => extractMarkdownHeadings(contentDraft), [contentDraft]);
 
   const headerBtnStyle = {
     height: 32,
@@ -839,6 +858,16 @@ export function GoogleDocEditorView({
 
         <Pressable
           accessibilityRole="button"
+          onPress={() => setRevisionsOpen(true)}
+          style={headerBtnStyle}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {t.revisionsButton}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
           disabled={Boolean(exportingFormat)}
           onPress={handleExportClick}
           style={{
@@ -897,6 +926,22 @@ export function GoogleDocEditorView({
             </Pressable>
           ))}
         </View>
+      ) : null}
+
+      {outlineOpen ? (
+        <DocOutlinePopover
+          g={g}
+          t={t}
+          headings={headings}
+          onSelect={(heading: DocHeadingItem) => {
+            if (viewMode === "preview" || viewMode === "embed") {
+              setViewMode("paper");
+            }
+            setSelection({ start: heading.offset, end: heading.offset });
+            setOutlineOpen(false);
+          }}
+          onClose={() => setOutlineOpen(false)}
+        />
       ) : null}
 
       {pendingDraft && isInlineEditable ? (
@@ -1141,8 +1186,67 @@ export function GoogleDocEditorView({
                   <Text style={{ fontSize: 11.5, color: g.textSecondary, paddingHorizontal: 8 }}>
                     {statsText}
                   </Text>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setFindOpen((value) => !value)}
+                    style={{
+                      height: 28,
+                      paddingHorizontal: 9,
+                      borderRadius: 14,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: findOpen ? accent.soft : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: findOpen ? "600" : "500",
+                        color: findOpen ? accent.text : g.textSecondary,
+                      }}
+                    >
+                      {t.editorFind}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setOutlineOpen((value) => !value)}
+                    style={{
+                      height: 28,
+                      paddingHorizontal: 9,
+                      borderRadius: 14,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: outlineOpen ? accent.soft : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: outlineOpen ? "600" : "500",
+                        color: outlineOpen ? accent.text : g.textSecondary,
+                      }}
+                    >
+                      {t.editorOutline}
+                    </Text>
+                  </Pressable>
                 </ScrollView>
               </View>
+
+              {findOpen ? (
+                <DocFindBar
+                  g={g}
+                  t={t}
+                  content={contentDraft}
+                  onContentChange={(next) => {
+                    setContentDraft(next);
+                    setDirty(true);
+                  }}
+                  onSelectionChange={(start, end) => setSelection({ start, end })}
+                  onClose={() => setFindOpen(false)}
+                />
+              ) : null}
 
               {data.richSummary?.hasRichElements ? (
                 <View
@@ -1373,6 +1477,13 @@ export function GoogleDocEditorView({
         onShareChanged={() => {
           void queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
         }}
+      />
+
+      <DocRevisionsModal
+        file={revisionsOpen ? shareTargetFile : null}
+        g={g}
+        t={t}
+        onClose={() => setRevisionsOpen(false)}
       />
     </View>
   );

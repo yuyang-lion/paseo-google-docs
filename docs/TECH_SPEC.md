@@ -1,8 +1,8 @@
-# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.0.5）
+# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.0.6）
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **架构版本** | `v0.0.5`（领域分层服务端 + 模块化编辑器套件 + 全链路双语错误码 + 11 个 Agent 工具） |
+| **架构版本** | `v0.0.6`（领域分层服务端 + 模块化编辑器套件 + 全链路双语错误码 + 12 个 Agent 工具） |
 | **软件架构师** | Neon |
 | **研发实现** | DeepSeek 4.1 |
 | **运行时要求** | Paseo `>=0.21.3` · 纯 Node.js（零第三方运行时 npm 依赖） |
@@ -83,15 +83,15 @@ flowchart TB
 | `server/docs-markdown.ts` | Markdown → Google Docs `batchUpdate` AST 转换（全量样式写回与无损 `buildMarkdownToDocsAppendRequests` 追加，UTF-16 索引与安全链接过滤） |
 | `server/slides-parser.ts` | Google Slides API v1 解析（标题/正文/演讲者备注 `notesObjectId`）与 `computeSlideInsertionIndex` 排序索引计算 |
 | `server/api-*.ts` + `server/google-api.ts` | 领域拆分（`api-common`、`api-drive`、`api-docs`、`api-sheets-slides`、`api-comments`），由 `GoogleDocsApi` 统一门面暴露 |
-| `server/agent-tools.ts` | 11 个交互式 Agent 工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share` |
+| `server/agent-tools.ts` | 12 个交互式 Agent 工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_docs_revisions`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share` |
 
 ### 2.3 客户端（`client/`）
 | 模块 | 职责 |
 | :--- | :--- |
 | `client/google-drive-panel.tsx` | 状态路由容器（AuthGate / DriveBrowser / DocEditorView / FilePreviewView），同步 `tab.setTitle` 与 `tab.setModified` |
 | `client/use-google-auth-flow.ts` & `client/google-auth-gate.tsx` | 共享认证 Hook 与极简 OAuth 2.0 / Service Account 登录页 |
-| `client/google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` | Material 3 Drive 浏览器（`useInfiniteQuery` 分页、排序、上传、移动、副本、共享权限弹窗、永久删除二次确认） |
-| `client/google-doc-editor-view.tsx` + `doc-comments-drawer.tsx` + `doc-editor-modals.tsx` + `draft-storage.ts` | 统一文档编辑容器（A4 白纸、Markdown 预览、7 天本地草稿恢复、乐观锁冲突/富文本保护/安全追加/离开确认、互动评论抽屉、多格式导出、一键复制给 Agent） |
+| `client/google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` + `drive-prefs.ts` | Material 3 Drive 浏览器（`useInfiniteQuery` 分页、持久化视图/排序偏好、多选批量操作、Web 拖拽与文件选择上传、移动、副本、共享权限弹窗、永久删除二次确认） |
+| `client/google-doc-editor-view.tsx` + `doc-*.tsx` + `draft-storage.ts` | 统一文档编辑容器（A4 白纸、Markdown 预览、7 天本地草稿恢复、查找替换条 `doc-find-bar.tsx` + 大纲浮层 `doc-outline-popover.tsx` + 版本历史 `doc-revisions-modal.tsx`、乐观锁冲突/富文本保护/安全追加/离开确认、互动评论抽屉、多格式导出、一键复制给 Agent） |
 | `client/sheet-editor.tsx` + `client/sheet-csv.ts` | Google Sheets 绿色网格编辑器（Tab 增删改、CSV/TSV 导入导出、`Tab`/`Enter` 键盘导航、统一保存句柄） |
 | `client/slide-editor.tsx` | Google Slides 16:9 编辑器（可编辑演讲者备注、增删页、上下移页、放映模式、统一保存句柄） |
 | `client/file-preview-view.tsx` | PDF（Blob URL iframe）、图片（`<img>` 适应/缩放）与文本文件只读安全预览 + 原文件下载 |

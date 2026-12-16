@@ -24,6 +24,7 @@ import {
   listPermissions as listPermissionsImpl,
   createPermission as createPermissionImpl,
   deletePermission as deletePermissionImpl,
+  listRevisions as listRevisionsImpl,
 } from "./api-drive";
 import {
   readDocument as readDocumentImpl,
@@ -156,6 +157,10 @@ export class GoogleDocsApi {
 
   async exportFile(input: { documentId: string; format: ExportFormat }) {
     return exportFileImpl(this.headersFn(), input);
+  }
+
+  async listRevisions(input: { documentId: string; pageSize?: number }) {
+    return listRevisionsImpl(this.headersFn(), input);
   }
 
   async listPermissions(fileId: string) {

@@ -53,6 +53,17 @@ export const drivePermissionSchema = z.object({
 
 export type DrivePermission = z.infer<typeof drivePermissionSchema>;
 
+export const driveRevisionSchema = z.object({
+  id: z.string(),
+  modifiedTime: z.string().nullable(),
+  lastModifyingUserName: z.string().nullable(),
+  lastModifyingUserEmail: z.string().nullable(),
+  size: z.number().nullable(),
+  keepForever: z.boolean(),
+});
+
+export type DriveRevision = z.infer<typeof driveRevisionSchema>;
+
 export const sheetTabSchema = z.object({
   title: z.string(),
   sheetId: z.number().int(),
@@ -551,6 +562,18 @@ export const previewFileRpc = defineRpc({
     dataUrl: z.string().nullable(),
     textContent: z.string().nullable(),
     tooLarge: z.boolean(),
+  }),
+});
+
+export const revisionsListRpc = defineRpc({
+  name: "gdocs.revisions-list",
+  input: z.object({
+    documentId: z.string().min(1),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    revisions: z.array(driveRevisionSchema),
   }),
 });
 

@@ -15,6 +15,35 @@ const popupShadow =
     ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
     : { elevation: 10 };
 
+function SelectionCheckbox({
+  checked,
+  g,
+}: {
+  checked: boolean;
+  g: GooglePalette;
+}) {
+  return (
+    <View
+      style={{
+        width: 18,
+        height: 18,
+        borderRadius: 4,
+        borderWidth: 1.5,
+        borderColor: checked ? g.docsBlue : g.borderStrong,
+        backgroundColor: checked ? g.docsBlue : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {checked ? (
+        <Text style={{ fontSize: 11, fontWeight: "700", color: g.textOnPrimary, lineHeight: 13 }}>
+          ✓
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function subtleFill(g: GooglePalette): string {
   return g.isDark ? "#282A2C" : "#F0F4F9";
 }
@@ -290,6 +319,9 @@ export function DriveListView({
   hasNextPage,
   loadingMore,
   onLoadMore,
+  selectMode,
+  selectedIds,
+  onToggleSelect,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -301,6 +333,9 @@ export function DriveListView({
   hasNextPage?: boolean;
   loadingMore?: boolean;
   onLoadMore?(): void;
+  selectMode?: boolean;
+  selectedIds?: string[];
+  onToggleSelect?(file: DriveFile): void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -344,6 +379,7 @@ export function DriveListView({
         {items.map((file) => {
           const menuOpen = menuId === file.id;
           const hovered = hoveredId === file.id;
+          const selected = Boolean(selectedIds?.includes(file.id));
           const ownerDisplay = file.ownerName || file.ownerEmail || t.browserOwnerMe;
           const iconKind = file.isFolder ? "folder" : file.fileKind;
           return (
@@ -357,6 +393,10 @@ export function DriveListView({
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
+                  if (selectMode) {
+                    onToggleSelect?.(file);
+                    return;
+                  }
                   setMenuId(null);
                   handlers.onOpenItem(file);
                 }}
@@ -366,7 +406,13 @@ export function DriveListView({
                   height: 46,
                   flexDirection: "row",
                   alignItems: "center",
-                  backgroundColor: hovered ? hoverFill(g) : "transparent",
+                  backgroundColor: selected
+                    ? g.isDark
+                      ? g.docsBlueContainer
+                      : g.docsBlueSoft
+                    : hovered
+                      ? hoverFill(g)
+                      : "transparent",
                 }}
               >
                 <View
@@ -378,6 +424,7 @@ export function DriveListView({
                     gap: 10,
                   }}
                 >
+                  {selectMode ? <SelectionCheckbox checked={selected} g={g} /> : null}
                   <GoogleFileIcon kind={iconKind} size={18} dark={g.isDark} />
                   <Text
                     numberOfLines={1}
@@ -514,6 +561,9 @@ export function DriveGridView({
   hasNextPage,
   loadingMore,
   onLoadMore,
+  selectMode,
+  selectedIds,
+  onToggleSelect,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -525,6 +575,9 @@ export function DriveGridView({
   hasNextPage?: boolean;
   loadingMore?: boolean;
   onLoadMore?(): void;
+  selectMode?: boolean;
+  selectedIds?: string[];
+  onToggleSelect?(file: DriveFile): void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -537,11 +590,16 @@ export function DriveGridView({
       {folders.map((folder) => {
         const menuOpen = menuId === folder.id;
         const hovered = hoveredId === folder.id;
+        const selected = Boolean(selectedIds?.includes(folder.id));
         return (
           <View key={folder.id} style={{ marginBottom: 8 }}>
             <Pressable
               accessibilityRole="button"
               onPress={() => {
+                if (selectMode) {
+                  onToggleSelect?.(folder);
+                  return;
+                }
                 setMenuId(null);
                 handlers.onOpenItem(folder);
               }}
@@ -550,17 +608,22 @@ export function DriveGridView({
               style={{
                 height: 48,
                 borderRadius: 12,
-                backgroundColor: hovered
+                backgroundColor: selected
                   ? g.isDark
-                    ? "#323538"
-                    : "#E7ECF3"
-                  : subtleFill(g),
+                    ? g.docsBlueContainer
+                    : g.docsBlueSoft
+                  : hovered
+                    ? g.isDark
+                      ? "#323538"
+                      : "#E7ECF3"
+                    : subtleFill(g),
                 paddingHorizontal: 12,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 10,
               }}
             >
+              {selectMode ? <SelectionCheckbox checked={selected} g={g} /> : null}
               <GoogleFileIcon kind="folder" size={18} dark={g.isDark} />
               <Text
                 numberOfLines={1}
@@ -605,6 +668,7 @@ export function DriveGridView({
         {files.map((file) => {
           const menuOpen = menuId === file.id;
           const hovered = hoveredId === file.id;
+          const selected = Boolean(selectedIds?.includes(file.id));
           const ownerDisplay = file.ownerName || file.ownerEmail || t.browserOwnerMe;
           return (
             <View
@@ -618,6 +682,10 @@ export function DriveGridView({
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
+                  if (selectMode) {
+                    onToggleSelect?.(file);
+                    return;
+                  }
                   setMenuId(null);
                   handlers.onOpenItem(file);
                 }}
@@ -625,11 +693,15 @@ export function DriveGridView({
                 onHoverOut={() => setHoveredId((cur) => (cur === file.id ? null : cur))}
                 style={{
                   borderRadius: 12,
-                  backgroundColor: hovered
+                  backgroundColor: selected
                     ? g.isDark
-                      ? "#323538"
-                      : "#E7ECF3"
-                    : subtleFill(g),
+                      ? g.docsBlueContainer
+                      : g.docsBlueSoft
+                    : hovered
+                      ? g.isDark
+                        ? "#323538"
+                        : "#E7ECF3"
+                      : subtleFill(g),
                   padding: 10,
                   gap: 8,
                 }}
@@ -641,8 +713,11 @@ export function DriveGridView({
                     backgroundColor: g.paperBg,
                     alignItems: "center",
                     justifyContent: "center",
+                    flexDirection: "row",
+                    gap: 10,
                   }}
                 >
+                  {selectMode ? <SelectionCheckbox checked={selected} g={g} /> : null}
                   <GoogleFileIcon kind={file.fileKind} size={44} dark={g.isDark} />
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -748,6 +823,8 @@ export function DriveContentToolbar({
   sortOrder,
   onSortByChange,
   onSortOrderChange,
+  selectMode,
+  onToggleSelectMode,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -765,6 +842,8 @@ export function DriveContentToolbar({
   sortOrder: DriveSortOrder;
   onSortByChange(sortBy: DriveSortBy): void;
   onSortOrderChange(sortOrder: DriveSortOrder): void;
+  selectMode: boolean;
+  onToggleSelectMode(): void;
 }) {
   const filterItems: Array<{ id: DriveFilterKind; label: string }> = [
     { id: "all", label: t.filterAll },
@@ -895,6 +974,34 @@ export function DriveContentToolbar({
             );
           })}
         </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onToggleSelectMode}
+          style={{
+            height: 30,
+            paddingHorizontal: 10,
+            borderRadius: 15,
+            borderWidth: 1,
+            borderColor: selectMode ? g.docsBlue : g.isDark ? "#5F6368" : "#747775",
+            backgroundColor: selectMode ? (g.isDark ? g.docsBlueContainer : "#C2E7FF") : "transparent",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 12,
+              fontWeight: selectMode ? "600" : "500",
+              color: selectMode
+                ? g.isDark
+                  ? g.docsBlueOnContainer
+                  : "#001D35"
+                : g.textPrimary,
+            }}
+          >
+            {selectMode ? t.batchSelectDone : t.batchSelect}
+          </Text>
+        </Pressable>
       </View>
 
       <View
@@ -1120,6 +1227,18 @@ export function DriveContentArea({
   hasNextPage,
   loadingMore,
   onLoadMore,
+  selectMode,
+  onToggleSelectMode,
+  selectedIds,
+  onToggleSelect,
+  onSelectAll,
+  onClearSelection,
+  batchBusy,
+  onBatchMove,
+  onBatchStar,
+  onBatchTrash,
+  onBatchRestore,
+  onBatchDeleteForever,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -1148,6 +1267,18 @@ export function DriveContentArea({
   hasNextPage: boolean;
   loadingMore: boolean;
   onLoadMore(): void;
+  selectMode: boolean;
+  onToggleSelectMode(): void;
+  selectedIds: string[];
+  onToggleSelect(file: DriveFile): void;
+  onSelectAll(): void;
+  onClearSelection(): void;
+  batchBusy?: boolean;
+  onBatchMove(): void;
+  onBatchStar(): void;
+  onBatchTrash(): void;
+  onBatchRestore(): void;
+  onBatchDeleteForever(): void;
 }) {
   const hasItems = folders.length > 0 || files.length > 0;
   return (
@@ -1180,7 +1311,101 @@ export function DriveContentArea({
         sortOrder={sortOrder}
         onSortByChange={onSortByChange}
         onSortOrderChange={onSortOrderChange}
+        selectMode={selectMode}
+        onToggleSelectMode={onToggleSelectMode}
       />
+      {selectMode ? (
+        <View
+          style={{
+            marginHorizontal: 18,
+            marginBottom: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 12,
+            backgroundColor: g.isDark ? g.docsBlueContainer : "#E8F0FE",
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+            {t.batchSelectedCount.replace("{count}", String(selectedIds.length))}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={onSelectAll} style={{ paddingHorizontal: 6, paddingVertical: 3 }}>
+            <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.docsBlueDark }}>
+              {t.batchSelectAll}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={selectedIds.length === 0}
+            onPress={onClearSelection}
+            style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 ? 0.4 : 1 }}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textSecondary }}>
+              {t.batchClearSelection}
+            </Text>
+          </Pressable>
+          {section === "trash" ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                disabled={selectedIds.length === 0 || Boolean(batchBusy)}
+                onPress={onBatchRestore}
+                style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 || batchBusy ? 0.4 : 1 }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.sheetsGreen }}>
+                  {t.batchRestore}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={selectedIds.length === 0 || Boolean(batchBusy)}
+                onPress={onBatchDeleteForever}
+                style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 || batchBusy ? 0.4 : 1 }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.googleRed }}>
+                  {t.batchDeleteForever}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                disabled={selectedIds.length === 0 || Boolean(batchBusy)}
+                onPress={onBatchMove}
+                style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 || batchBusy ? 0.4 : 1 }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.docsBlueDark }}>
+                  {t.batchMove}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={selectedIds.length === 0 || Boolean(batchBusy)}
+                onPress={onBatchStar}
+                style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 || batchBusy ? 0.4 : 1 }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+                  {t.batchStar}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={selectedIds.length === 0 || Boolean(batchBusy)}
+                onPress={onBatchTrash}
+                style={{ paddingHorizontal: 6, paddingVertical: 3, opacity: selectedIds.length === 0 || batchBusy ? 0.4 : 1 }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.googleRed }}>
+                  {t.batchTrash}
+                </Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      ) : null}
       {isLoading ? (
         <DriveContentState g={g} t={t} kind="loading" />
       ) : isError ? (
@@ -1205,6 +1430,9 @@ export function DriveContentArea({
           hasNextPage={hasNextPage}
           loadingMore={loadingMore}
           onLoadMore={onLoadMore}
+          selectMode={selectMode}
+          selectedIds={selectedIds}
+          onToggleSelect={onToggleSelect}
         />
       ) : (
         <DriveGridView
@@ -1218,6 +1446,9 @@ export function DriveContentArea({
           hasNextPage={hasNextPage}
           loadingMore={loadingMore}
           onLoadMore={onLoadMore}
+          selectMode={selectMode}
+          selectedIds={selectedIds}
+          onToggleSelect={onToggleSelect}
         />
       )}
     </View>

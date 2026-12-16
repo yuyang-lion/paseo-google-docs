@@ -1,4 +1,4 @@
-# Paseo Google Docs & Drive 测试与验收计划（v0.0.2）
+# Paseo Google Docs & Drive 测试与验收计划（v0.0.6）
 
 | 字段 | 内容 |
 | :--- | :--- |
@@ -8,38 +8,43 @@
 
 ---
 
-## 一、自动化单元测试矩阵（Vitest — 5 个测试集 / 34 条用例）
+## 一、自动化单元测试矩阵（Vitest — 14 个测试集 / 132 条用例）
 
 | 测试文件 | 覆盖模块 | 核心测试点 | 用例数 |
 | :--- | :--- | :--- | :---: |
-| `tests/google-auth-loopback.test.ts` | `server/oauth-loopback.ts` + `server/google-auth.ts` | PKCE `S256`、OAuth URL 参数与 `presentations` scope、伪造 `state` 拒绝、超时释放端口、手动回调解析与防 CSRF、固定端口绑定、双语 `successHtml`、OAuth > SA 优先级、`.signed-out` 跨实例持久化与清除、`invalid_grant` 自动清理失效 Token | 14 |
-| `tests/google-api-query.test.ts` | `server/drive-utils.ts` + `server/slides-parser.ts` | Drive v3 5 大视图查询拼装、特殊字符转义、Service Account 配额 403 友好转换、`parsePresentationSlides` 占位符/多文本框/备注/排序解析 | 8 |
-| `tests/settings.test.ts` | `shared/settings.ts` | v6 默认值（`uiLanguage: "auto"`, `oauthLoopbackPort: 0`）、旧版 v3/v4/v5 无缝兼容升级 | 4 |
+| `tests/google-auth-loopback.test.ts` | `server/oauth-loopback.ts` + `server/google-auth.ts` | PKCE `S256`、OAuth URL 与 scope、伪造 `state` 拒绝、超时释放端口、手动回调解析与防 CSRF、固定端口、双语回调页、OAuth > SA 优先级、`.signed-out` 持久化、`invalid_grant` 自愈 | 14 |
+| `tests/google-api-query.test.ts` | `server/drive-utils.ts` + `server/slides-parser.ts` | 全类型文件分类（含 `pdf`/`image`/`office`/`other`）、Drive v3 查询转义、排序映射（`size -> quotaBytesUsed`）、`nextPageToken` 字段、Slides 解析与备注 | 16 |
+| `tests/docs-markdown.test.ts` | `server/docs-markdown.ts` + `server/docs-parser.ts` | H1–H6 / 粗体 / 斜体 / 删除线 / 代码块 / 列表 / 待办 / 引用、安全链接过滤（拦截 `javascript:`/`data:`）、UTF-16 emoji/中文索引、无尾随多余空行、`buildMarkdownToDocsAppendRequests` 无损追加、`inspectDocRichContent` 富元素检测 | 11 |
+| `tests/google-api-save.test.ts` | `server/api-docs.ts` + `server/api-drive.ts` | 富文本保护 `ERR_DOC_RICH_CONTENT_GUARD`、乐观锁 `ERR_DOC_REVISION_CONFLICT`、Markdown 改名刷新 `revisionId`、缺失 `size` 下载后体积拦截 | 6 |
+| `tests/health-check.test.ts` | `server/health-check.ts` | `classifyApiProbeResult` 覆盖 200/404/403 `SERVICE_DISABLED` + GCP `enableUrl` 提取 / 401 / 网络异常 | 7 |
+| `tests/errors-i18n.test.ts` | `shared/errors.ts` + `client/error-i18n.ts` | `[GDOCS_ERR:...]` 往返解析、全错误码 `zh-CN` / `en` 双语模板覆盖与参数插值、服务端零硬编码中文报错审计 | 8 |
+| `tests/draft-storage.test.ts` | `client/draft-storage.ts` | 草稿写入/读取/清除、7 天过期清理、无 `localStorage` 或异常安全降级 | 5 |
+| `tests/v004-collab-slides.test.ts` | `server/api-docs.ts` + `api-comments.ts` + `api-sheets-slides.ts` + `agent-tools.ts` | Docs/MD 无损追加、评论新建/回复/resolve/reopen、Slides 备注写回 / 删页保护 / `slideObjectIds` 排序、12 个 Agent 工具集成验证 | 13 |
+| `tests/v004-drive-ops.test.ts` | `server/api-drive.ts` | 分页 `nextPageToken`、翻页去重文件夹、二进制 `Buffer.concat` 上传与 10 MB 拦截、目录移动防自嵌套与空 `parents` 兼容 | 9 |
+| `tests/v005-share-export-sheets.test.ts` | `server/api-drive.ts` + `api-sheets-slides.ts` + `client/sheet-csv.ts` | Permissions CRUD（`anyone` 不传 `sendNotificationEmail`、DELETE 204）、多格式导出与 10 MB 拦截、`copy` / `delete_forever`、Sheets Tab 增删改与末页保护、CSV/TSV 序列化解析往返、`google_drive_share` | 18 |
+| `tests/v006-revisions-outline-prefs.test.ts` | `server/api-drive.ts` + `client/doc-outline.ts` + `client/drive-prefs.ts` + `agent-tools.ts` | `listRevisions` 最新在前排序与 URL ID 提取、`google_docs_revisions`、Markdown 大纲跳过代码块与 UTF-16 偏移、字面量查找替换（含 `$1`/`.*`）、Drive 偏好持久化与白名单降级 | 13 |
 | `tests/i18n.test.ts` | `client/i18n.ts` | `resolveLocale` 自动与手动解析、`en` 与 `zh-CN` 字典 key 100% 对齐无空值 | 4 |
-| `tests/doc-format.test.ts` | `client/doc-format.ts` | 粗体/斜体、标题与列表前缀切换、代码块/表格/分割线插入、选区越界保护 | 4 |
+| `tests/settings.test.ts` | `shared/settings.ts` | v6 默认值与旧版 v3/v4/v5 无缝兼容 | 4 |
+| `tests/doc-format.test.ts` | `client/doc-format.ts` | 快捷排版纯函数与选区越界保护 | 4 |
 
 ---
 
-## 二、Paseo Desktop 真机端到端验收用例（E2E）
+## 二、Paseo Desktop 真机端到端验收清单（E2E）
 
-| 编号 | 场景 | 操作与预期结果 |
+| 编号 | 场景 | 核心预期 |
 | :--- | :--- | :--- |
-| **TC-01** | 首次登录引导 | 无 OAuth Client 时点「登录」原地展开 3 步指引 + GCP 直达链接，保存 JSON 后自动拉起系统浏览器 |
-| **TC-02** | 本地 / 远程 OAuth 闭环 | 本机用户自动跳转「✓ 登录成功」页并秒进 Drive；远程用户粘贴地址栏回跳 URL 点提交自动进入 Drive，且重启 Paseo 免重登 |
-| **TC-03** | 退出持久化与自愈 | 点右上角头像退出登录并重启插件，仍停留在登录页不自动复登；重新登录或点 Service Account 恢复后正常进入 |
-| **TC-04** | Material 3 Drive 管理 | 搜索、5 大视图切换、文件夹面包屑钻取、列表/网格切换、新建文件夹/Docs/Sheets/Slides/MD、重命名、星标、回收站与还原全部正常 |
-| **TC-05** | Word（Docs）纸张编辑 | A4 白纸居中渲染、`#EDF2FA` 排版工具栏生效、`Cmd/Ctrl+S` 写回云端、4 种视图模式切换正常、评论抽屉可用 |
-| **TC-06** | Excel（Sheets）网格编辑 | 绿色网格 + `fx` 公式栏 + 行列增删 + 多 Sheet 切换 + 原地写回云端；未启用 Sheets API 时优雅降级并展示一键启用按钮 |
-| **TC-07** | PPT（Slides）幻灯片编辑 | 左侧 16:9 胶片栏 + 中央 16:9 舞台 + 新建幻灯片 + 保存当前页 + 放映模式 + 演讲备注；未启用 Slides API 时优雅降级并展示一键启用按钮 |
-| **TC-08** | Markdown（`.md`）编辑 | 紫色 `#7B1FA2` 主题、等宽编辑、分屏 GFM 预览与 Drive 直写生效 |
-| **TC-09** | 中英双语切换 | 设置页切换 `English / 简体中文 / Auto`，所有界面与标签标题实时切换 |
-| **TC-10** | 6 个 Agent 工具回归 | 左侧对话让 Agent 调用 `google_docs_list` / `read` / `save` / `create` / `comments` / `google_sheets_save` 全部正常 |
+| **TC-01** | OAuth 2.0 & API 体检 | 一键回环 / 远程粘贴闭环、退出持久化、设置页 4 大 API 状态与延迟正常展示 |
+| **TC-02** | Drive 浏览、批量与拖拽上传 | 分页加载更多、排序与视图偏好持久化、多选批量移动/加星/删除/还原/永久删除、Web 拖拽上传（10 MB 拦截） |
+| **TC-03** | 共享与多格式导出 | 邀请协作者/开关链接公开/移除权限正常；Docs/Sheets/Slides 多格式与普通文件原样下载正常 |
+| **TC-04** | Docs & Markdown 编辑器 | 样式写回、富文本保护与安全追加、乐观锁冲突弹窗、Tab 脏态与草稿恢复、`Cmd/Ctrl+F` 查找替换、大纲跳转、版本历史、互动评论 |
+| **TC-05** | Sheets & Slides 编辑器 | Sheets Tab 增删改 / CSV 导入导出 / `Tab`/`Enter` 导航；Slides 备注写回 / 删页 / 上下移页；统一 `Cmd/Ctrl+S` 与「保存并离开」 |
+| **TC-06** | 全类型预览与 12 个 Agent 工具 | PDF/图片（适应/缩放）/文本安全预览；「复制给 Agent」与左侧调用全部 12 个工具正常 |
 
 ---
 
 ## 三、发布门禁清单
 - [x] `npm run typecheck` 0 报错
-- [x] `npm test` 34/34 全部通过
-- [x] 安全扫描 0 密钥文件进入 Git
+- [x] `npm test` 14 个文件 / 132 条用例全部通过
+- [x] 服务端零硬编码中文报错、零新增运行时 npm 依赖、0 密钥文件进入 Git
 - [x] `paseo plugin reload google-docs` 状态 `running` 无错误
-- [x] GitHub Release Tag 同步发布
+- [x] GitHub Release Tag `v0.0.6` 同步发布

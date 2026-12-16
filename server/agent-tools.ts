@@ -303,6 +303,31 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
     },
   });
 
+  const listRevisions = defineAgentTool({
+    name: "google_docs_revisions",
+    title: "List Google Drive File Revisions",
+    description:
+      "List the version history (revision ID, modified time, last modifying user, size, keepForever) for a Google Doc, Sheet, Slide, or Drive file, newest first.",
+    input: z.object({
+      documentId: z.string().min(1).describe("Google Drive file ID or URL."),
+      pageSize: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("Optional maximum number of revisions to fetch (1-100)."),
+    }),
+    async execute({ documentId, pageSize }) {
+      try {
+        const res = await api.listRevisions({ documentId, pageSize });
+        return { text: JSON.stringify(res, null, 2), structuredContent: res };
+      } catch (error) {
+        return { isError: true, text: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  });
+
   return [
     listDocs,
     readDoc,
@@ -315,5 +340,6 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
     saveSlides,
     addSlide,
     driveShare,
+    listRevisions,
   ];
 }

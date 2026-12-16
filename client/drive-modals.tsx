@@ -225,12 +225,14 @@ export function MoveFileModal({
   file,
   g,
   t,
+  excludedIds,
   onCancel,
   onConfirm,
 }: {
   file: DriveFile | null;
   g: GooglePalette;
   t: Strings;
+  excludedIds?: string[];
   onCancel(): void;
   onConfirm(targetFolderId: string): void;
 }) {
@@ -256,9 +258,13 @@ export function MoveFileModal({
 
   if (!file) return null;
 
-  const folders = (foldersQuery.data?.folders ?? []).filter((folder) => folder.id !== file.id);
+  const excluded = new Set(excludedIds ?? []);
+  const folders = (foldersQuery.data?.folders ?? []).filter(
+    (folder) => folder.id !== file.id && !excluded.has(folder.id),
+  );
   const targetFolderId = currentFolderId || "root";
-  const canConfirm = targetFolderId !== file.id && !foldersQuery.isLoading;
+  const canConfirm =
+    targetFolderId !== file.id && !excluded.has(targetFolderId) && !foldersQuery.isLoading;
 
   return (
     <View

@@ -1,7 +1,16 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createElement, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  createElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import {
   createDocRpc,
@@ -28,6 +37,7 @@ import {
   type DriveFilterKind,
 } from "./drive-file-views";
 import { DriveHeader } from "./drive-header";
+import { readDrivePrefs, saveDrivePrefs, type DrivePrefs } from "./drive-prefs";
 import {
   DeleteForeverModal,
   MoveFileModal,
@@ -45,6 +55,12 @@ const domEl = createElement as unknown as (
   props: Record<string, unknown>,
   ...children: unknown[]
 ) => ReactElement;
+
+const DropAreaView = View as unknown as ComponentType<{
+  style?: Record<string, unknown>;
+  children?: ReactNode;
+  [key: string]: unknown;
+}>;
 
 function driveBg(g: ReturnType<typeof getGooglePalette>): string {
   return g.isDark ? "#1B1C1E" : "#F8FAFD";
@@ -134,7 +150,8 @@ export function GoogleDriveBrowser({
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterKind, setFilterKind] = useState<DriveFilterKind>("all");
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [initialPrefs] = useState<DrivePrefs>(() => readDrivePrefs());
+  const [viewMode, setViewMode] = useState<"list" | "grid">(initialPrefs.viewMode);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -144,8 +161,15 @@ export function GoogleDriveBrowser({
   const [moveFileTarget, setMoveFileTarget] = useState<DriveFile | null>(null);
   const [shareFile, setShareFile] = useState<DriveFile | null>(null);
   const [deleteForeverFile, setDeleteForeverFile] = useState<DriveFile | null>(null);
-  const [sortBy, setSortBy] = useState<DriveSortBy>("modifiedTime");
-  const [sortOrder, setSortOrder] = useState<DriveSortOrder>("desc");
+  const [sortBy, setSortBy] = useState<DriveSortBy>(initialPrefs.sortBy);
+  const [sortOrder, setSortOrder] = useState<DriveSortOrder>(initialPrefs.sortOrder);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const [batchDeleteForeverOpen, setBatchDeleteForeverOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [dragUploading, setDragUploading] = useState(false);
   const fileInputRef = useRef<{ click?: () => void } | null>(null);
   const appliedDefaultFolderRef = useRef("");
 
@@ -155,6 +179,10 @@ export function GoogleDriveBrowser({
     }, 300);
     return () => clearTimeout(timer);
   }, [searchText]);
+
+  useEffect(() => {
+    saveDrivePrefs({ viewMode, sortBy, sortOrder });
+  }, [viewMode, sortBy, sortOrder]);
 
   useEffect(() => {
     if (!defaultFolderId || appliedDefaultFolderRef.current === defaultFolderId) return;
@@ -167,6 +195,14 @@ export function GoogleDriveBrowser({
   const currentFolderId = section === "my-drive" && currentFolder ? currentFolder.id : "";
   const targetFolderId =
     currentFolderId || (section === "my-drive" ? defaultFolderId : "") || undefined;
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [section, currentFolderId, debouncedSearch, filterKind, viewMode]);
+
+  useEffect(() => {
+    setDragActive(false);
+  }, [section]);
 
   const filesQuery = useInfiniteQuery({
     queryKey: [
@@ -413,6 +449,183 @@ export function GoogleDriveBrowser({
     });
   }
 
+  function toggleSelectMode() {
+    setSelectMode((prev) => {
+      const next = !prev;
+      setSelectedIds([]);
+      return next;
+    });
+  }
+
+  function toggleSelected(file: DriveFile) {
+    setSelectedIds((prev) =>
+      prev.includes(file.id) ? prev.filter((id) => id !== file.id) : [...prev, file.id],
+    );
+  }
+
+  async function runBatchFileAction(
+    action: "star" | "trash" | "restore" | "delete_forever",
+  ) {
+    if (batchBusy || selectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const ids = [...selectedIds];
+      const results = await Promise.allSettled(
+        ids.map((fileId) => fileAction({ fileId, action })),
+      );
+      const success = results.filter((item) => item.status === "fulfilled").length;
+      const failed = results.length - success;
+      const message = t.batchComplete
+        .replace("{success}", String(success))
+        .replace("{failed}", String(failed));
+      if (failed > 0) {
+        toast.error(message);
+      } else {
+        toast.show(message, { variant: "success" });
+      }
+      setSelectedIds([]);
+      await refreshAll();
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.batchFailed));
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function runBatchMove(folderId: string) {
+    setBatchMoveOpen(false);
+    if (batchBusy || selectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const ids = [...selectedIds];
+      const results = await Promise.allSettled(
+        ids.map((fileId) => moveFile({ fileId, targetFolderId: folderId })),
+      );
+      const success = results.filter((item) => item.status === "fulfilled").length;
+      const failed = results.length - success;
+      const message = t.batchComplete
+        .replace("{success}", String(success))
+        .replace("{failed}", String(failed));
+      if (failed > 0) {
+        toast.error(message);
+      } else {
+        toast.show(message, { variant: "success" });
+      }
+      setSelectedIds([]);
+      await refreshAll();
+    } catch (err) {
+      toast.error(formatServerError(err, t, t.batchFailed));
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function uploadDroppedFiles(files: ArrayLike<unknown>) {
+    const list = Array.from({ length: files.length }, (_, index) => files[index]);
+    if (list.length === 0) return;
+    setDragUploading(true);
+    let success = 0;
+    let failed = 0;
+    try {
+      for (const item of list) {
+        const picked = item as {
+          name?: string;
+          type?: string;
+          size?: number;
+          arrayBuffer?: () => Promise<ArrayBuffer>;
+        };
+        if (Number(picked.size ?? 0) > UPLOAD_MAX_BYTES) {
+          failed += 1;
+          continue;
+        }
+        const base64 = await readFileAsBase64(picked);
+        if (!base64) {
+          failed += 1;
+          continue;
+        }
+        try {
+          await uploadFile({
+            name: String(picked.name ?? "file"),
+            mimeType: picked.type ? String(picked.type) : undefined,
+            base64Data: base64,
+            parentId: targetFolderId,
+          });
+          success += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    } finally {
+      setDragUploading(false);
+    }
+    const summary = t.browserUploadBatchResult
+      .replace("{success}", String(success))
+      .replace("{failed}", String(failed));
+    if (success > 0) {
+      toast.show(summary, { variant: failed > 0 ? "info" : "success" });
+      await refreshAll();
+    } else {
+      toast.error(failed > 0 ? summary : t.browserUploadFailed);
+    }
+  }
+
+  const canDropUpload = Platform.OS === "web" && section !== "trash";
+
+  function handleDragOver(event: unknown) {
+    const dragEvent = event as {
+      preventDefault?: () => void;
+      dataTransfer?: { dropEffect?: string };
+    };
+    dragEvent.preventDefault?.();
+    if (dragEvent.dataTransfer) {
+      try {
+        dragEvent.dataTransfer.dropEffect = "copy";
+      } catch {
+        // ignore readonly dropEffect
+      }
+    }
+    if (canDropUpload && !dragActive) setDragActive(true);
+  }
+
+  function handleDragLeave(event: unknown) {
+    const dragEvent = event as {
+      preventDefault?: () => void;
+      currentTarget?: { contains?(node: unknown): boolean };
+      relatedTarget?: unknown;
+    };
+    dragEvent.preventDefault?.();
+    if (
+      dragEvent.currentTarget?.contains &&
+      dragEvent.relatedTarget &&
+      dragEvent.currentTarget.contains(dragEvent.relatedTarget)
+    ) {
+      return;
+    }
+    setDragActive(false);
+  }
+
+  function handleDrop(event: unknown) {
+    const dragEvent = event as {
+      preventDefault?: () => void;
+      dataTransfer?: { files?: ArrayLike<unknown> };
+    };
+    dragEvent.preventDefault?.();
+    setDragActive(false);
+    if (!canDropUpload) return;
+    const files = dragEvent.dataTransfer?.files;
+    if (files && files.length > 0) {
+      void uploadDroppedFiles(files);
+    }
+  }
+
+  const dropProps: Record<string, unknown> = canDropUpload
+    ? {
+        onDragOver: handleDragOver,
+        onDragLeave: handleDragLeave,
+        onDrop: handleDrop,
+      }
+    : {};
+
   const handlers: DriveFileActionHandlers = {
     onOpenItem: (file) => {
       if (file.isFolder) {
@@ -457,6 +670,15 @@ export function GoogleDriveBrowser({
   const pages = filesQuery.data?.pages ?? [];
   const folders = pages[0]?.folders ?? [];
   const files = pages.flatMap((page) => page.files);
+  const selectedItems = [...folders, ...files].filter((item) =>
+    selectedIds.includes(item.id),
+  );
+  const batchSyntheticFile: DriveFile | null = selectedItems[0]
+    ? {
+        ...selectedItems[0],
+        name: t.batchSelectedCount.replace("{count}", String(selectedItems.length)),
+      }
+    : null;
   const hasNextPage = Boolean(filesQuery.hasNextPage);
   const loadingMore = filesQuery.isFetchingNextPage;
   const loadMore = () => {
@@ -487,7 +709,7 @@ export function GoogleDriveBrowser({
         onOpenSettings={onOpenSettings}
         onOpenHealthCheck={onOpenHealthCheck}
         onUploadFile={Platform.OS === "web" ? triggerUpload : undefined}
-        uploadPending={uploadFileMutation.isPending}
+        uploadPending={uploadFileMutation.isPending || dragUploading}
         signOutPending={signOutMutation.isPending}
         onSignOut={() => signOutMutation.mutate()}
       />
@@ -528,39 +750,84 @@ export function GoogleDriveBrowser({
           storageLimit={storageLimit}
         />
 
-        <DriveContentArea
-          g={g}
-          t={t}
-          compact={compact}
-          section={section}
-          folderStack={folderStack}
-          onOpenRoot={() => setFolderStack([])}
-          onCrumbClick={(idx) => setFolderStack(folderStack.slice(0, idx + 1))}
-          onOpenDrawer={() => setSidebarOpen(true)}
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          filterKind={filterKind}
-          onFilterChange={setFilterKind}
-          isLoading={filesQuery.isLoading}
-          isError={filesQuery.isError}
-          errorMessage={
-            filesQuery.error
-              ? formatServerError(filesQuery.error, t, t.browserLoadErrorFallback)
-              : undefined
-          }
-          onRetry={() => void filesQuery.refetch()}
-          emptySearch={Boolean(debouncedSearch)}
-          folders={folders}
-          files={files}
-          handlers={handlers}
-          sortBy={sortBy}
-          sortOrder={sortOrder}
-          onSortByChange={setSortBy}
-          onSortOrderChange={setSortOrder}
-          hasNextPage={hasNextPage}
-          loadingMore={loadingMore}
-          onLoadMore={loadMore}
-        />
+        <DropAreaView
+          {...dropProps}
+          style={{ flex: 1, minWidth: 0, minHeight: 0, position: "relative" }}
+        >
+          <DriveContentArea
+            g={g}
+            t={t}
+            compact={compact}
+            section={section}
+            folderStack={folderStack}
+            onOpenRoot={() => setFolderStack([])}
+            onCrumbClick={(idx) => setFolderStack(folderStack.slice(0, idx + 1))}
+            onOpenDrawer={() => setSidebarOpen(true)}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            filterKind={filterKind}
+            onFilterChange={setFilterKind}
+            isLoading={filesQuery.isLoading}
+            isError={filesQuery.isError}
+            errorMessage={
+              filesQuery.error
+                ? formatServerError(filesQuery.error, t, t.browserLoadErrorFallback)
+                : undefined
+            }
+            onRetry={() => void filesQuery.refetch()}
+            emptySearch={Boolean(debouncedSearch)}
+            folders={folders}
+            files={files}
+            handlers={handlers}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortByChange={setSortBy}
+            onSortOrderChange={setSortOrder}
+            hasNextPage={hasNextPage}
+            loadingMore={loadingMore}
+            onLoadMore={loadMore}
+            selectMode={selectMode}
+            onToggleSelectMode={toggleSelectMode}
+            selectedIds={selectedIds}
+            onToggleSelect={toggleSelected}
+            onSelectAll={() =>
+              setSelectedIds([...folders, ...files].map((item) => item.id))
+            }
+            onClearSelection={() => setSelectedIds([])}
+            batchBusy={batchBusy}
+            onBatchMove={() => setBatchMoveOpen(true)}
+            onBatchStar={() => void runBatchFileAction("star")}
+            onBatchTrash={() => void runBatchFileAction("trash")}
+            onBatchRestore={() => void runBatchFileAction("restore")}
+            onBatchDeleteForever={() => setBatchDeleteForeverOpen(true)}
+          />
+          {dragActive ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 12,
+                bottom: 12,
+                zIndex: 40,
+                borderRadius: 16,
+                borderWidth: 2,
+                borderStyle: "dashed",
+                borderColor: g.docsBlue,
+                backgroundColor: g.isDark
+                  ? "rgba(26,115,232,0.18)"
+                  : "rgba(26,115,232,0.08)",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ fontSize: 14, fontWeight: "600", color: g.docsBlueDark }}>
+                {t.browserDropUploadHint}
+              </Text>
+            </View>
+          ) : null}
+        </DropAreaView>
       </View>
 
       <NewFolderModal
@@ -602,6 +869,15 @@ export function GoogleDriveBrowser({
         }}
       />
 
+      <MoveFileModal
+        file={batchMoveOpen ? batchSyntheticFile : null}
+        g={g}
+        t={t}
+        excludedIds={selectedIds}
+        onCancel={() => setBatchMoveOpen(false)}
+        onConfirm={(folderId) => void runBatchMove(folderId)}
+      />
+
       <DeleteForeverModal
         file={deleteForeverFile}
         g={g}
@@ -614,6 +890,18 @@ export function GoogleDriveBrowser({
             fileId: deleteForeverFile.id,
             action: "delete_forever",
           });
+        }}
+      />
+
+      <DeleteForeverModal
+        file={batchDeleteForeverOpen ? batchSyntheticFile : null}
+        g={g}
+        t={t}
+        deleting={batchBusy}
+        onCancel={() => setBatchDeleteForeverOpen(false)}
+        onConfirm={() => {
+          setBatchDeleteForeverOpen(false);
+          void runBatchFileAction("delete_forever");
         }}
       />
 

@@ -29,6 +29,7 @@ import {
   readDocRpc,
   reorderSlideRpc,
   replyCommentRpc,
+  revisionsListRpc,
   resumeServiceAccountRpc,
   saveCredentialsRpc,
   saveDocRpc,
@@ -90,6 +91,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(readDocRpc, ({ documentId }) => api.readDocument(documentId));
   server.handle(previewFileRpc, ({ documentId }) => api.previewFile(documentId));
   server.handle(exportFileRpc, (input) => api.exportFile(input));
+  server.handle(revisionsListRpc, (input) => api.listRevisions(input));
   server.handle(permissionsListRpc, ({ fileId }) => api.listPermissions(fileId));
   server.handle(permissionCreateRpc, (input) => api.createPermission(input));
   server.handle(permissionDeleteRpc, ({ fileId, permissionId }) =>

@@ -731,3 +731,62 @@ export async function deletePermission(
   );
   return { ok: true, fileId, permissionId };
 }
+
+export async function listRevisions(
+  authHeaders: AuthHeadersFn,
+  input: { documentId: string; pageSize?: number },
+) {
+  const documentId = extractDocumentId(input.documentId);
+  if (!documentId) throw createCodedError("ERR_FILE_ID_REQUIRED");
+  const pageSize = Math.min(Math.max(input.pageSize ?? 100, 1), 100);
+  const headers = await authHeaders();
+  const params = new URLSearchParams({
+    pageSize: String(pageSize),
+    fields:
+      "revisions(id,modifiedTime,lastModifyingUser(displayName,emailAddress),size,keepForever)",
+  });
+  const resp = await httpRequest(
+    `${DRIVE_API}/files/${encodeURIComponent(documentId)}/revisions?${params.toString()}`,
+    { headers },
+  );
+  const data = JSON.parse(resp.body.toString("utf8")) as {
+    revisions?: Array<{
+      id?: string;
+      modifiedTime?: string;
+      lastModifyingUser?: { displayName?: string; emailAddress?: string };
+      size?: string | number;
+      keepForever?: boolean;
+    }>;
+  };
+  const parsed = (data.revisions ?? []).map((rev, index) => {
+    const parsedSize =
+      rev.size === undefined || rev.size === null || rev.size === ""
+        ? Number.NaN
+        : Number(rev.size);
+    return {
+      index,
+      revision: {
+        id: rev.id ?? "",
+        modifiedTime: rev.modifiedTime ?? null,
+        lastModifyingUserName: rev.lastModifyingUser?.displayName ?? null,
+        lastModifyingUserEmail: rev.lastModifyingUser?.emailAddress ?? null,
+        size: Number.isFinite(parsedSize) ? parsedSize : null,
+        keepForever: Boolean(rev.keepForever),
+      },
+    };
+  });
+  parsed.sort((a, b) => {
+    const ta = a.revision.modifiedTime ? Date.parse(a.revision.modifiedTime) : Number.NaN;
+    const tb = b.revision.modifiedTime ? Date.parse(b.revision.modifiedTime) : Number.NaN;
+    const aValid = Number.isFinite(ta);
+    const bValid = Number.isFinite(tb);
+    if (aValid && bValid && ta !== tb) return tb - ta;
+    if (aValid && !bValid) return -1;
+    if (!aValid && bValid) return 1;
+    return b.index - a.index;
+  });
+  return {
+    documentId,
+    revisions: parsed.map((item) => item.revision),
+  };
+}
