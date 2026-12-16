@@ -17,26 +17,23 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   authStatusRpc,
-  oauthExchangeRpc,
-  oauthStartRpc,
+  oauthLoopbackCancelRpc,
+  oauthLoopbackStartRpc,
+  oauthLoopbackStatusRpc,
+  resumeServiceAccountRpc,
   saveCredentialsRpc,
+  signOutRpc,
 } from "../shared/rpc";
 import { pluginSettings, type GoogleDocsSettings } from "../shared/settings";
 import { getGooglePalette } from "./google-theme";
+import { getStrings, resolveLocale } from "./i18n";
 import { openExternal } from "./web";
 
 type ReadySettings = Extract<SettingsState<typeof pluginSettings.schema>, { status: "ready" }>;
-
-const VIEW_MODE_OPTIONS = [
-  { label: "双栏分屏编辑与预览（桌面端推荐）", value: "split" },
-  { label: "内置阅读预览", value: "preview" },
-  { label: "内置纯编辑", value: "edit" },
-  { label: "Google 网页嵌入（适用于浏览器版/公开文档）", value: "native" },
-] as const;
 
 function SettingsEditor({
   settings,
@@ -48,25 +45,62 @@ function SettingsEditor({
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const toast = useToast();
   const queryClient = useQueryClient();
+  const locale = resolveLocale(settings.values.uiLanguage);
+  const t = useMemo(() => getStrings(locale), [locale]);
 
   const getStatus = useRpc(authStatusRpc);
   const saveCredentials = useRpc(saveCredentialsRpc);
-  const startOAuth = useRpc(oauthStartRpc);
-  const exchangeOAuth = useRpc(oauthExchangeRpc);
+  const startLoopback = useRpc(oauthLoopbackStartRpc);
+  const getLoopbackStatus = useRpc(oauthLoopbackStatusRpc);
+  const cancelLoopback = useRpc(oauthLoopbackCancelRpc);
+  const signOut = useRpc(signOutRpc);
+  const resumeServiceAccount = useRpc(resumeServiceAccountRpc);
 
   const [saJsonText, setSaJsonText] = useState("");
   const [saPathDraft, setSaPathDraft] = useState(settings.values.serviceAccountPath);
   const [defaultFolderDraft, setDefaultFolderDraft] = useState(settings.values.defaultFolderId);
-
-  const [showOAuth, setShowOAuth] = useState(false);
+  const [loopbackPortDraft, setLoopbackPortDraft] = useState(
+    String(settings.values.oauthLoopbackPort),
+  );
   const [oauthClientJson, setOauthClientJson] = useState("");
-  const [oauthUrl, setOauthUrl] = useState("");
-  const [oauthCode, setOauthCode] = useState("");
+  const [showOAuthClient, setShowOAuthClient] = useState(false);
+  const [loopbackSession, setLoopbackSession] = useState<{
+    sessionId: string;
+    authUrl: string;
+    redirectUri: string;
+  } | null>(null);
+
+  const viewModeOptions = [
+    { label: t.settingsViewModeSplit, value: "split" },
+    { label: t.settingsViewModePreview, value: "preview" },
+    { label: t.settingsViewModeEdit, value: "edit" },
+    { label: t.settingsViewModeNative, value: "native" },
+  ] as const;
+
+  const languageOptions = [
+    { label: t.settingsLanguageAuto, value: "auto" },
+    { label: t.settingsLanguageZh, value: "zh-CN" },
+    { label: t.settingsLanguageEn, value: "en" },
+  ] as const;
 
   const statusQuery = useQuery({
     queryKey: ["paseo-gdocs", "status"],
     queryFn: () => getStatus({}),
   });
+
+  const loopbackStatusQuery = useQuery({
+    queryKey: ["paseo-gdocs", "loopback-status", loopbackSession?.sessionId],
+    queryFn: () =>
+      getLoopbackStatus({
+        sessionId: loopbackSession?.sessionId ?? "",
+      }),
+    enabled: Boolean(loopbackSession),
+    refetchInterval: loopbackSession ? 1000 : false,
+  });
+
+  const invalidateAll = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
+  };
 
   const patch = useCallback(
     (partial: Partial<GoogleDocsSettings>) => {
@@ -79,11 +113,14 @@ function SettingsEditor({
     mutationFn: () => saveCredentials({ kind: "service_account", jsonText: saJsonText.trim() }),
     onSuccess: async (res) => {
       setSaJsonText("");
-      toast.show(res.message, { variant: "success" });
-      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
+      toast.show(
+        res.identity ? `${t.settingsSaVerified}: ${res.identity}` : t.settingsSaVerified,
+        { variant: "success" },
+      );
+      await invalidateAll();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "保存 Service Account JSON 失败");
+      toast.error(err instanceof Error ? err.message : t.settingsSaveSaFailed);
     },
   });
 
@@ -91,38 +128,111 @@ function SettingsEditor({
     mutationFn: () => saveCredentials({ kind: "oauth_client", jsonText: oauthClientJson.trim() }),
     onSuccess: async (res) => {
       setOauthClientJson("");
-      toast.show(res.message, { variant: "success" });
-      const { authUrl } = await startOAuth({});
-      setOauthUrl(authUrl);
+      setShowOAuthClient(false);
+      toast.show(t.settingsOAuthClientSaved, { variant: "success" });
+      void res;
+      await invalidateAll();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "保存 OAuth 客户端配置失败");
+      toast.error(err instanceof Error ? err.message : t.settingsSaveOAuthClientFailed);
     },
   });
 
-  const exchangeOAuthMutation = useMutation({
-    mutationFn: () => exchangeOAuth({ codeOrUrl: oauthCode.trim() }),
-    onSuccess: async (res) => {
-      setOauthCode("");
-      toast.show(res.message, { variant: "success" });
-      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
+  const signOutMutation = useMutation({
+    mutationFn: () => signOut({}),
+    onSuccess: async () => {
+      setLoopbackSession(null);
+      toast.show(t.settingsSignedOut, { variant: "success" });
+      await invalidateAll();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "OAuth 授权码交换失败");
+      toast.error(err instanceof Error ? err.message : t.settingsSignOutFailed);
+    },
+  });
+
+  const resumeSaMutation = useMutation({
+    mutationFn: () => resumeServiceAccount({}),
+    onSuccess: async (res) => {
+      toast.show(
+        res.identity ? `${t.settingsSaVerified}: ${res.identity}` : t.settingsSaVerified,
+        { variant: "success" },
+      );
+      await invalidateAll();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : t.settingsResumeFailed);
     },
   });
 
   const testConnectionMutation = useMutation({
     mutationFn: () => getStatus({ forceRefresh: true }),
     onSuccess: async (res) => {
-      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "status"] });
+      await invalidateAll();
       if (res.authenticated) {
-        toast.show(`连接成功：${res.identity ?? res.activeMode}`, { variant: "success" });
+        toast.show(`${t.settingsTestSuccess}${res.identity ?? res.activeMode}`, {
+          variant: "success",
+        });
       } else {
-        toast.error(res.error ?? "尚未配置有效的 Google 凭证");
+        toast.error(res.error ?? t.settingsTestFailed);
       }
     },
   });
+
+  useEffect(() => {
+    const loopbackState = loopbackStatusQuery.data;
+    if (!loopbackSession || !loopbackState) return;
+    if (loopbackState.status === "completed") {
+      const identity = loopbackState.identity;
+      setLoopbackSession(null);
+      toast.show(
+        identity ? `${t.settingsLoopbackSuccess}: ${identity}` : t.settingsLoopbackSuccess,
+        { variant: "success" },
+      );
+      void invalidateAll();
+    } else if (
+      loopbackState.status === "error" ||
+      loopbackState.status === "expired" ||
+      loopbackState.status === "idle"
+    ) {
+      setLoopbackSession(null);
+      toast.error(loopbackState.error || t.settingsLoopbackIncomplete);
+    }
+  }, [loopbackSession?.sessionId, loopbackStatusQuery.data?.status]);
+
+  async function handleOAuthLogin() {
+    const status = statusQuery.data;
+    if (status && !status.oauthClientPresent) {
+      setShowOAuthClient(true);
+      toast.show(t.settingsNeedOAuthClientToast, { variant: "info" });
+      return;
+    }
+    try {
+      const res = await startLoopback({});
+      setLoopbackSession(res);
+      await openExternal(res.authUrl);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/oauth client|credentials/i.test(message)) setShowOAuthClient(true);
+      toast.error(message);
+    }
+  }
+
+  function handleCancelLoopback() {
+    setLoopbackSession(null);
+    void cancelLoopback({}).catch(() => {});
+  }
+
+  function handleSaveLoopbackPort() {
+    const raw = loopbackPortDraft.trim() || "0";
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+      toast.error(t.settingsLoopbackPortInvalid);
+      return;
+    }
+    setLoopbackPortDraft(String(parsed));
+    patch({ oauthLoopbackPort: parsed });
+    toast.show(t.settingsLoopbackPortSaved, { variant: "success" });
+  }
 
   const status = statusQuery.data;
 
@@ -155,39 +265,286 @@ function SettingsEditor({
     backgroundColor: g.docsBlue,
   };
 
+  const showOAuthInput = showOAuthClient || !status?.oauthClientPresent;
+
   return (
     <View style={{ gap: 18 }}>
-      <SettingsSection title="连接状态 / Connection Status">
+      <SettingsSection title={t.settingsSectionConnection}>
         <SettingsCard>
           <SettingsAction
             label={
               status?.authenticated
-                ? `已连接（${status.activeMode === "service_account" ? "Service Account 永久免重登" : "OAuth 2.0"}）`
-                : "未连接 Google 凭证"
+                ? status.activeMode === "service_account"
+                  ? t.settingsConnectedServiceAccount
+                  : t.settingsConnectedOAuth
+                : t.settingsNotConnected
             }
             hint={
               status?.identity
-                ? `当前身份：${status.identity}`
-                : status?.error || `凭证路径：${settings.values.serviceAccountPath}`
+                ? `${t.settingsIdentityPrefix}${status.identity}`
+                : status?.error ||
+                  `${t.settingsSaPathPrefix}${settings.values.serviceAccountPath}`
             }
-            actionLabel={testConnectionMutation.isPending ? "测试中..." : "测试连接"}
+            actionLabel={
+              testConnectionMutation.isPending ? t.settingsTesting : t.settingsTestConnection
+            }
             onPress={() => testConnectionMutation.mutate()}
           />
           {status?.identity && status.activeMode === "service_account" ? (
             <SettingsAction
-              label="服务账号共享邮箱"
-              hint="在 Google Drive 中将文档或整个项目文件夹共享给这个邮箱，即可在 Paseo 中永久读写。"
-              actionLabel="复制邮箱"
+              label={t.settingsSharedEmailLabel}
+              hint={t.settingsSharedEmailHint}
+              actionLabel={t.settingsCopyEmail}
               onPress={() => {
                 void copyText(status.identity!);
-                toast.show("已复制服务账号邮箱", { variant: "success" });
+                toast.show(t.settingsCopiedEmail, { variant: "success" });
               }}
             />
           ) : null}
+          {status?.authenticated ? (
+            <SettingsAction
+              label={t.settingsSignOutLabel}
+              hint={t.settingsSignOutHint}
+              actionLabel={
+                signOutMutation.isPending ? t.settingsSigningOut : t.settingsSignOutAction
+              }
+              onPress={() => signOutMutation.mutate()}
+            />
+          ) : status?.serviceAccountPresent ? (
+            <SettingsAction
+              label={t.settingsResumeLabel}
+              hint={t.settingsResumeHint}
+              actionLabel={
+                resumeSaMutation.isPending ? t.settingsResuming : t.settingsResumeAction
+              }
+              onPress={() => resumeSaMutation.mutate()}
+            />
+          ) : null}
+        </SettingsCard>
+
+        <View
+          style={{
+            marginTop: 8,
+            padding: 16,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.paperBg,
+            gap: 10,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+            {t.settingsSectionOAuthTitle}
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: g.textSecondary }}>
+            {t.settingsOAuthDesc}
+          </Text>
+
+          {loopbackSession ? (
+            <View
+              style={{
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: g.border,
+                backgroundColor: g.canvasBg,
+                padding: 12,
+                gap: 8,
+              }}
+            >
+              <Text style={{ fontSize: 12, color: g.textPrimary, fontWeight: "500" }}>
+                {t.settingsOAuthWaiting}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void openExternal(loopbackSession.authUrl)}
+                  style={btnStyle}
+                >
+                  <Icon name="ExternalLink" size={13} color={g.docsBlue} />
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.docsBlueDark }}>
+                    {t.settingsOAuthReopen}
+                  </Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={handleCancelLoopback} style={btnStyle}>
+                  <Text style={{ fontSize: 12, color: g.textPrimary }}>{t.authCancelLogin}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void handleOAuthLogin()}
+                style={primaryBtnStyle}
+              >
+                <Icon name="LogIn" size={13} color={g.textOnPrimary} />
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
+                  {t.settingsOAuthLoginButton}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setShowOAuthClient((value) => !value)}
+                style={btnStyle}
+              >
+                <Text style={{ fontSize: 12, color: g.textPrimary }}>
+                  {status?.oauthClientPresent
+                    ? t.settingsOAuthUpdateClient
+                    : t.settingsOAuthConfigureClient}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {showOAuthInput ? (
+            <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: g.border }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+                {t.settingsOAuthPasteTitle}
+              </Text>
+              <TextInput
+                value={oauthClientJson}
+                onChangeText={setOauthClientJson}
+                multiline
+                placeholder={t.settingsOAuthClientPlaceholder}
+                placeholderTextColor={g.textSecondary}
+                style={{
+                  ...inputStyle,
+                  minHeight: 78,
+                  textAlignVertical: "top",
+                  fontFamily: "monospace",
+                }}
+              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!oauthClientJson.trim() || saveOAuthClientMutation.isPending}
+                  onPress={() => saveOAuthClientMutation.mutate()}
+                  style={[
+                    primaryBtnStyle,
+                    !oauthClientJson.trim() || saveOAuthClientMutation.isPending
+                      ? { opacity: 0.5 }
+                      : null,
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
+                    {saveOAuthClientMutation.isPending
+                      ? t.commonSaving
+                      : t.settingsOAuthSaveClient}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="link"
+                  onPress={() =>
+                    void openExternal("https://console.cloud.google.com/apis/credentials")
+                  }
+                  style={btnStyle}
+                >
+                  <Icon name="ExternalLink" size={13} color={g.docsBlue} />
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.docsBlueDark }}>
+                    {t.settingsOpenConsole}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title={t.settingsSectionLanguage}>
+        <SettingsCard>
+          <SettingsSelect
+            label={t.settingsLanguageLabel}
+            hint={t.settingsLanguageHint}
+            value={settings.values.uiLanguage}
+            options={languageOptions}
+            disabled={settings.saving}
+            onValueChange={(val) => {
+              if (val === "auto" || val === "zh-CN" || val === "en") {
+                patch({ uiLanguage: val });
+              }
+            }}
+          />
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="方式一（推荐）：Service Account 服务账号 JSON（永不过期）">
+      <SettingsSection title={t.settingsSectionLoopbackPort}>
+        <View
+          style={{
+            padding: 14,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.paperBg,
+            gap: 8,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+            {t.settingsLoopbackPortLabel}
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: g.textSecondary }}>
+            {t.settingsLoopbackPortHint}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TextInput
+              value={loopbackPortDraft}
+              onChangeText={setLoopbackPortDraft}
+              keyboardType="number-pad"
+              placeholder={t.settingsLoopbackPortPlaceholder}
+              placeholderTextColor={g.textSecondary}
+              style={{ ...inputStyle, flex: 1 }}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleSaveLoopbackPort}
+              style={btnStyle}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+                {t.commonSave}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title={t.settingsSectionDefaultFolder}>
+        <View
+          style={{
+            padding: 14,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: g.border,
+            backgroundColor: g.paperBg,
+            gap: 8,
+          }}
+        >
+          <Text style={{ fontSize: 12, lineHeight: 18, color: g.textSecondary }}>
+            {t.settingsDefaultFolderDesc}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TextInput
+              value={defaultFolderDraft}
+              onChangeText={setDefaultFolderDraft}
+              placeholder={t.settingsDefaultFolderPlaceholder}
+              placeholderTextColor={g.textSecondary}
+              style={{ ...inputStyle, flex: 1 }}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                patch({ defaultFolderId: defaultFolderDraft.trim() });
+                toast.show(t.settingsDefaultFolderSaved);
+              }}
+              style={btnStyle}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+                {t.commonSave}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title={t.settingsSectionServiceAccount}>
         <View
           style={{
             padding: 16,
@@ -199,15 +556,20 @@ function SettingsEditor({
           }}
         >
           <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-            直接粘贴从 Google Cloud Console 下载的 Service Account JSON，插件会以仅本机可读权限（0600）保存到本地路径并立即验证，不会明文上传到同步配置。
+            {t.settingsServiceAccountDesc}
           </Text>
           <TextInput
             value={saJsonText}
             onChangeText={setSaJsonText}
             multiline
-            placeholder='粘贴完整的 Service Account JSON（包含 "type": "service_account"、"client_email"、"private_key"）...'
+            placeholder={t.settingsServiceAccountPlaceholder}
             placeholderTextColor={g.textSecondary}
-            style={{ ...inputStyle, minHeight: 100, textAlignVertical: "top", fontFamily: "monospace" }}
+            style={{
+              ...inputStyle,
+              minHeight: 100,
+              textAlignVertical: "top",
+              fontFamily: "monospace",
+            }}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Pressable
@@ -221,24 +583,28 @@ function SettingsEditor({
             >
               <Icon name="Check" size={13} color={g.textOnPrimary} />
               <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textOnPrimary }}>
-                {saveSaMutation.isPending ? "验证并保存中..." : "验证并保存 JSON"}
+                {saveSaMutation.isPending
+                  ? t.settingsVerifyingSaving
+                  : t.settingsVerifySaveJson}
               </Text>
             </Pressable>
             <Pressable
               accessibilityRole="link"
-              onPress={() => void openExternal("https://console.cloud.google.com/iam-admin/serviceaccounts")}
+              onPress={() =>
+                void openExternal("https://console.cloud.google.com/iam-admin/serviceaccounts")
+              }
               style={btnStyle}
             >
               <Icon name="ExternalLink" size={13} color={g.docsBlue} />
               <Text style={{ fontSize: 12.5, color: g.docsBlueDark, fontWeight: "600" }}>
-                打开 Google Cloud Console
+                {t.settingsOpenConsole}
               </Text>
             </Pressable>
           </View>
 
           <View style={{ gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: g.border }}>
             <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-              本地 Service Account JSON 路径
+              {t.settingsLocalSaPathLabel}
             </Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <TextInput
@@ -249,145 +615,37 @@ function SettingsEditor({
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
-                  patch({ serviceAccountPath: saPathDraft.trim() || "~/.config/google-docs-mcp/service-account.json" });
-                  toast.show("已更新凭证路径");
+                  patch({
+                    serviceAccountPath:
+                      saPathDraft.trim() || "~/.config/google-docs-mcp/service-account.json",
+                  });
+                  toast.show(t.settingsPathUpdated);
                 }}
                 style={btnStyle}
               >
-                <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>保存路径</Text>
+                <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
+                  {t.settingsSavePath}
+                </Text>
               </Pressable>
             </View>
           </View>
         </View>
       </SettingsSection>
 
-      <SettingsSection title="方式二（可选）：OAuth 2.0 个人账号授权">
-        <SettingsCard>
-          <SettingsAction
-            label="使用个人 Google 账号 OAuth 2.0"
-            hint="适合需要访问整个个人 Google Drive 的用户（在 Google Cloud 将同意屏幕发布为生产环境即可免 7 天过期）。"
-            actionLabel={showOAuth ? "收起" : "展开配置"}
-            onPress={() => setShowOAuth((v) => !v)}
-          />
-        </SettingsCard>
-        {showOAuth ? (
-          <View
-            style={{
-              marginTop: 8,
-              padding: 16,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: g.border,
-              backgroundColor: g.paperBg,
-              gap: 10,
-            }}
-          >
-            <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-              1. 粘贴 OAuth 客户端 JSON（Desktop / Web App）
-            </Text>
-            <TextInput
-              value={oauthClientJson}
-              onChangeText={setOauthClientJson}
-              multiline
-              placeholder="粘贴 credentials.json 内容..."
-              placeholderTextColor={g.textSecondary}
-              style={{ ...inputStyle, minHeight: 80, textAlignVertical: "top", fontFamily: "monospace" }}
-            />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={!oauthClientJson.trim() || saveOAuthClientMutation.isPending}
-                onPress={() => saveOAuthClientMutation.mutate()}
-                style={[
-                  primaryBtnStyle,
-                  !oauthClientJson.trim() || saveOAuthClientMutation.isPending ? { opacity: 0.5 } : null,
-                ]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
-                  保存并生成授权链接
-                </Text>
-              </Pressable>
-              {status?.oauthClientPresent ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={async () => {
-                    try {
-                      const res = await startOAuth({});
-                      setOauthUrl(res.authUrl);
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "生成链接失败");
-                    }
-                  }}
-                  style={btnStyle}
-                >
-                  <Text style={{ fontSize: 12, color: g.textPrimary }}>重新生成授权链接</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {oauthUrl ? (
-              <View style={{ gap: 6 }}>
-                <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-                  2. 在浏览器打开授权链接，同意后复制回调地址或 code
-                </Text>
-                <Pressable
-                  accessibilityRole="link"
-                  onPress={() => void openExternal(oauthUrl)}
-                  style={btnStyle}
-                >
-                  <Icon name="ExternalLink" size={13} color={g.docsBlue} />
-                  <Text style={{ fontSize: 12, color: g.docsBlueDark, fontWeight: "600" }}>
-                    打开 Google 授权页面
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            <View style={{ gap: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-                3. 粘贴回调 URL 或授权码（code）完成持久化登录
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput
-                  value={oauthCode}
-                  onChangeText={setOauthCode}
-                  placeholder="http://localhost/?code=... 或直接粘贴 code"
-                  placeholderTextColor={g.textSecondary}
-                  style={{ ...inputStyle, flex: 1 }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={!oauthCode.trim() || exchangeOAuthMutation.isPending}
-                  onPress={() => exchangeOAuthMutation.mutate()}
-                  style={[
-                    primaryBtnStyle,
-                    !oauthCode.trim() || exchangeOAuthMutation.isPending ? { opacity: 0.5 } : null,
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
-                    完成授权
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        ) : null}
-      </SettingsSection>
-
-      <SettingsSection title="工作台与 Agent 集成">
+      <SettingsSection title={t.settingsSectionAgentTools}>
         <SettingsCard>
           <SettingsSwitch
-            label="为所有 Paseo Agent 自动挂载 Google Docs 工具"
-            hint="开启后，所有对话中的 Agent 都可直接调用 google_docs_list / read / save / create / comments 工具。"
+            label={t.settingsEnableAgentToolsLabel}
+            hint={t.settingsEnableAgentToolsHint}
             value={settings.values.enableAgentTools}
             disabled={settings.saving}
             onValueChange={(enableAgentTools) => patch({ enableAgentTools })}
           />
           <SettingsSelect
-            label="打开文档默认模式"
-            hint="选择点击文档后默认进入阅读预览还是在线编辑模式。"
+            label={t.settingsDefaultViewModeLabel}
+            hint={t.settingsDefaultViewModeHint}
             value={settings.values.defaultViewMode}
-            options={[...VIEW_MODE_OPTIONS]}
+            options={[...viewModeOptions]}
             disabled={settings.saving}
             onValueChange={(val) => {
               if (val === "split" || val === "native" || val === "edit" || val === "preview") {
@@ -396,41 +654,6 @@ function SettingsEditor({
             }}
           />
         </SettingsCard>
-
-        <View
-          style={{
-            marginTop: 8,
-            padding: 14,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: g.border,
-            backgroundColor: g.paperBg,
-            gap: 6,
-          }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>
-            默认新建文档文件夹 ID（可选）
-          </Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <TextInput
-              value={defaultFolderDraft}
-              onChangeText={setDefaultFolderDraft}
-              placeholder="留空则默认使用当前选中的共享文件夹"
-              placeholderTextColor={g.textSecondary}
-              style={{ ...inputStyle, flex: 1 }}
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                patch({ defaultFolderId: defaultFolderDraft.trim() });
-                toast.show("已保存默认文件夹 ID");
-              }}
-              style={btnStyle}
-            >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: g.textPrimary }}>保存</Text>
-            </Pressable>
-          </View>
-        </View>
       </SettingsSection>
     </View>
   );
@@ -439,6 +662,10 @@ function SettingsEditor({
 export function GoogleDocsSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const settings = useSettings(pluginSettings);
+  const locale = resolveLocale(
+    settings.status === "ready" ? settings.values.uiLanguage : "auto",
+  );
+  const t = useMemo(() => getStrings(locale), [locale]);
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: g.canvasBg }}>
@@ -446,7 +673,7 @@ export function GoogleDocsSettingsScreen({ theme, layout }: PluginSurfaceProps) 
         {settings.status === "ready" ? (
           <SettingsEditor settings={settings} theme={theme} />
         ) : (
-          <Text style={{ fontSize: 13, color: g.textSecondary }}>正在加载插件设置...</Text>
+          <Text style={{ fontSize: 13, color: g.textSecondary }}>{t.settingsLoading}</Text>
         )}
       </View>
     </ScrollView>

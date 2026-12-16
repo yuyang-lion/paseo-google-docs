@@ -1,7 +1,9 @@
-import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
+import { pluginSettings } from "../shared/settings";
 import { getGooglePalette } from "./google-theme";
+import { getStrings, resolveLocale } from "./i18n";
 
 type MarkdownBlock =
   | { kind: "heading"; level: number; text: string }
@@ -140,12 +142,17 @@ export function MarkdownPreview({
   theme: PluginSurfaceProps["theme"];
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
+  const settingsState = useSettings(pluginSettings);
+  const locale = resolveLocale(
+    settingsState.status === "ready" ? settingsState.values.uiLanguage : "auto",
+  );
+  const t = useMemo(() => getStrings(locale), [locale]);
   const blocks = useMemo(() => parseMarkdown(content), [content]);
 
   if (blocks.length === 0) {
     return (
       <Text style={{ color: g.textSecondary, fontSize: 13.5, fontStyle: "italic" }}>
-        （文档内容为空，切换到「在线编辑」开始撰写）
+        {t.markdownEmpty}
       </Text>
     );
   }

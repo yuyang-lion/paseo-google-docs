@@ -1,21 +1,25 @@
-Google Docs brings your Google Drive documents directly into Paseo so you and your coding agents can read, review, edit, and create docs without leaving your workspace.
+# Google Docs & Drive for Paseo
 
-## What you can do
+Bring a native **Material 3 Google Drive** workspace directly into Paseo's right-hand panel. Sign in once with your personal Google account, browse and organize Drive folders, edit Google Docs, Sheets, Slides, and Markdown files, and let left-side AI Agents work with the same Drive content through 6 built-in tools.
 
-- **Open Google Docs anywhere in Paseo**: Launch from the left sidebar, the workspace **Google Docs** panel, Command Center (`Open Google Docs`), or `/gdocs`.
-- **Browse & search**: Filter by shared Drive folders and search across document titles and full text.
-- **Read & edit inline**: Switch between formatted Markdown preview and live editing, rename titles, save changes directly back to Google Docs, inspect document comments and replies, or jump to the original Google Docs tab in one click.
-- **Create docs directly in your Drive folder**: Create new Google Docs inside any shared folder so they appear immediately in your Google Drive.
-- **Built-in agent tools**: Optionally attaches `google_docs_list`, `google_docs_read`, `google_docs_save`, `google_docs_create`, and `google_docs_comments` to every interactive Paseo agent.
+## Highlights
 
-## Authentication (Zero Re-Login)
+- **One-click personal Google sign-in (RFC 8252 OAuth 2.0)**: Uses the system browser with a local `127.0.0.1` loopback callback, PKCE `S256`, `state` CSRF protection, and persistent refresh tokens. Remote server users can paste the callback URL or configure a fixed loopback port with SSH forwarding.
+- **Native Material 3 Drive browser**: Search, My Drive / Shared with me / Recent / Starred / Trash, breadcrumb folder drill-down, type filters, list & grid views, real storage quota, new Docs/Sheets/Slides/Markdown/folders, rename, star, trash, and restore.
+- **In-panel document workspace**: Open Google Docs, Sheets, Slides, and Markdown in the same panel with rename, save, comments, Markdown preview, editable sheet grid, and one-click open in the original Google web app.
+- **Service Account support**: Paste a Service Account JSON for permanent access to shared team folders and documents (ideal for shared drives and headless servers).
+- **6 built-in Agent tools**: `google_docs_list`, `google_docs_read`, `google_docs_save`, `google_docs_create`, `google_docs_comments`, and `google_sheets_save`.
+- **Bilingual UI**: Automatic Chinese / English interface with manual language override.
+- **Cross-platform & proxy-aware**: Pure Node.js runtime with zero native dependencies and native `HTTP_PROXY` / `HTTPS_PROXY` support.
 
-Configure credentials directly in **Settings → Plugins → Google Docs**:
+## Quick start
 
-1. **Service Account JSON (Recommended — never expires)**: Paste your Google Cloud Service Account JSON in Settings and share any target Google Drive folder or document with the service account email. Works across macOS, Windows, and Linux with zero browser re-authentication.
-2. **OAuth 2.0 (Optional)**: Paste your OAuth client JSON, open the generated authorization URL once, and paste back the redirect code to store a persistent refresh token.
+1. Install the plugin from `plugins.paseo.sh`.
+2. Open **Google Docs** from Paseo's sidebar, workspace panel, Command Center, or `/gdocs`.
+3. Click **Sign in**, complete Google authorization in your system browser, and return to Paseo — Drive opens automatically.
 
-## Security & Architecture
+## Privacy & security
 
-- Pure Node.js runtime with zero third-party npm runtime dependencies (`node:crypto` RS256 signing and native `HTTP_PROXY` / `HTTPS_PROXY` support).
-- Private keys and tokens are stored locally on the daemon host with `0600` file permissions and are never synced in plaintext.
+- OAuth credentials are stored locally on your Paseo host with `0600` permissions and are never uploaded by the plugin.
+- The plugin never reads or records your Google password. OAuth callbacks are bound exclusively to `127.0.0.1` and validated with PKCE and `state`.
+- No third-party runtime npm dependencies; all Google API calls are made from your own Paseo server.

@@ -1,21 +1,25 @@
-**Google 文档（Google Docs）** 插件将你的 Google Drive 文档直接接入 Paseo 工作台，让你和所有 AI Agent 无需切换窗口即可统一浏览、阅读、编辑和新建 Google 文档。
+# Paseo Google 文档与云端硬盘
 
-## 核心功能
+在 Paseo 右侧面板内原生集成 **Material 3 Google Drive** 工作台：一次登录个人 Google 账号，即可浏览与管理云端硬盘文件夹、编辑 Google Docs / Sheets / Slides / Markdown 文件，并让左侧 AI Agent 通过 6 个内置工具协同处理同一份 Drive 内容。
 
-- **多入口直达**：支持从 Paseo 左侧边栏、工作区 **Google Docs** 面板、命令面板或 `/gdocs` 快捷命令一键打开。
-- **文件夹筛选与全文搜索**：按已共享的 Google Drive 文件夹快速过滤，并支持按标题与正文关键字实时搜索。
-- **阅读预览 + 在线编辑保存**：支持格式化 Markdown 排版阅读与全屏在线编辑切换，支持直接修改标题并写回云端 Google Docs、查看文档评论与回复、复制链接及一键跳转原网页。
-- **在共享文件夹中直接新建文档**：新建文档时可直接指定目标共享文件夹，创建后立即出现在你的 Google Drive 中。
-- **自动赋能所有 Agent**：默认向 Paseo 交互式 Agent 挂载 `google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_create`、`google_docs_comments` 五个原生工具（可在设置中随时开关）。
+## 核心亮点
 
-## 鉴权方式（一次配置，永久免重登）
+- **个人 Google 账号一键登录（RFC 8252 OAuth 2.0）**：通过系统浏览器完成 Google 官方授权，本地 `127.0.0.1` 回环回调 + PKCE `S256` + `state` CSRF 校验并持久化 Refresh Token。远程服务器用户可粘贴回调 URL 兜底，或设置固定回环端口配合 SSH 转发。
+- **Material 3 Google Drive 原生界面**：搜索、我的云端硬盘 / 与我共享 / 最近使用 / 已加星标 / 回收站、面包屑目录钻取、类型筛选、列表与网格视图、真实存储配额，以及新建 Docs / Sheets / Slides / Markdown / 文件夹、重命名、星标、回收站与还原。
+- **面板内文档工作台**：在同一右侧面板内打开 Google Docs / Sheets / Slides / Markdown，支持重命名、保存、评论抽屉、Markdown 预览、可编辑表格网格，以及一键在浏览器打开原版 Google 页面。
+- **Service Account 团队共享**：粘贴 Service Account JSON 即可永久访问共享文件夹与文档，适合团队共享云端硬盘与无界面服务器。
+- **6 个内置 Agent 工具**：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_create`、`google_docs_comments`、`google_sheets_save`。
+- **中英双语界面**：自动跟随系统语言，也可在设置中手动切换。
+- **跨平台与代理支持**：纯 Node.js 运行时，零原生编译依赖，原生支持 `HTTP_PROXY` / `HTTPS_PROXY`。
 
-直接在 **设置 → 插件 → Google 文档** 中完成可视化配置，无需手动改文件：
+## 快速开始
 
-1. **Service Account 服务账号 JSON（推荐，永不过期）**：在设置页粘贴 Google Cloud 下载的 Service Account JSON，然后把需要协作的 Google Drive 文件夹共享给服务账号邮箱即可，跨 macOS / Windows / Linux 永久有效。
-2. **OAuth 2.0 个人账号授权（可选）**：粘贴 OAuth 客户端 JSON，生成授权链接完成一次浏览器授权后自动保存 Refresh Token 静默续期。
+1. 从 `plugins.paseo.sh` 安装本插件。
+2. 在 Paseo 左侧边栏、工作区面板、命令中心或 `/gdocs` 命令打开 **Google Docs**。
+3. 点击「登录」，在系统浏览器完成 Google 授权后返回 Paseo，即可自动进入 Google Drive。
 
-## 安全与跨平台设计
+## 隐私与安全
 
-- 纯 Node.js 原生实现，零外部运行时依赖（使用 `node:crypto` 完成 RS256 签名，原生兼容 `HTTP_PROXY` / `HTTPS_PROXY` 鉴权代理）。
-- 私钥与令牌仅以 `0600` 权限保存在宿主机本地，不进入明文配置同步。
+- OAuth 凭证仅以 `0600` 权限保存在本机 Paseo 服务端，插件不会上传任何凭证。
+- 插件不会读取或记录你的 Google 密码；OAuth 回环服务仅绑定 `127.0.0.1`，并通过 PKCE 与 `state` 严格校验。
+- 无第三方运行时 npm 依赖，所有 Google API 请求均由你自己的 Paseo 服务端发起。

@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { GoogleDocsSettings } from "../shared/settings";
@@ -17,7 +18,9 @@ const SCOPES = [
   "https://www.googleapis.com/auth/drive",
   "https://www.googleapis.com/auth/documents",
   "https://www.googleapis.com/auth/spreadsheets",
+  "https://www.googleapis.com/auth/userinfo.email",
 ];
+export const GOOGLE_OAUTH_SCOPES = SCOPES;
 
 interface ServiceAccountJson {
   type?: string;
@@ -64,6 +67,96 @@ function base64Url(input: Buffer | string): string {
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/g, "");
+}
+
+export type OAuthLoopbackStatus = "pending" | "completed" | "error" | "expired" | "idle";
+
+export interface OAuthLoopbackStatusResult {
+  status: OAuthLoopbackStatus;
+  identity: string | null;
+  error: string | null;
+}
+
+export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
+  const codeVerifier = base64Url(crypto.randomBytes(32));
+  const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
+  return { codeVerifier, codeChallenge };
+}
+
+export function parseLoopbackManualInput(raw: string, expectedState: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    throw new Error("请输入 Google OAuth 回调链接或授权码。");
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error("无效的回调链接，请粘贴浏览器地址栏中的完整 URL。");
+    }
+    const oauthError = parsed.searchParams.get("error");
+    if (oauthError) {
+      const description = parsed.searchParams.get("error_description");
+      throw new Error(
+        `Google 授权失败：${description || oauthError}`,
+      );
+    }
+    if (parsed.searchParams.has("state") && parsed.searchParams.get("state") !== expectedState) {
+      throw new Error("OAuth state 校验失败，请重新发起登录。");
+    }
+    const code = (parsed.searchParams.get("code") ?? "").trim();
+    if (!code) {
+      throw new Error("回调链接中缺少授权码 code，请确认已复制完整地址栏链接。");
+    }
+    return code;
+  }
+  return trimmed;
+}
+
+export function buildOAuthLoopbackAuthUrl(input: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  codeChallenge: string;
+}): string {
+  const params = new URLSearchParams({
+    client_id: input.clientId,
+    redirect_uri: input.redirectUri,
+    response_type: "code",
+    scope: SCOPES.join(" "),
+    access_type: "offline",
+    prompt: "consent",
+    state: input.state,
+    code_challenge: input.codeChallenge,
+    code_challenge_method: "S256",
+  });
+  return `${AUTH_URL}?${params.toString()}`;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const OAUTH_LOOPBACK_TIMEOUT_MS = 5 * 60 * 1000;
+
+interface LoopbackSession {
+  sessionId: string;
+  status: OAuthLoopbackStatus;
+  identity: string | null;
+  error: string | null;
+  server: http.Server | null;
+  timeoutTimer: ReturnType<typeof setTimeout> | null;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  state: string;
+  codeVerifier: string;
 }
 
 export function signRs256Jwt(payload: Record<string, unknown>, privateKeyPem: string): string {
@@ -129,8 +222,16 @@ export class GoogleAuthManager {
     identity: null,
     keyFingerprint: null,
   };
+  private signedOut = false;
+  private loopbackSession: LoopbackSession | null = null;
+  private readonly loopbackTimeoutMs: number;
 
-  constructor(private readonly getSettings: () => GoogleDocsSettings) {}
+  constructor(
+    private readonly getSettings: () => GoogleDocsSettings,
+    options: { loopbackTimeoutMs?: number } = {},
+  ) {
+    this.loopbackTimeoutMs = options.loopbackTimeoutMs ?? OAUTH_LOOPBACK_TIMEOUT_MS;
+  }
 
   invalidateCache(): void {
     this.cache = {
@@ -156,6 +257,9 @@ export class GoogleAuthManager {
     mode: "service_account" | "oauth2";
     identity: string;
   }> {
+    if (this.signedOut) {
+      throw new Error("Google account is signed out. Please sign in again.");
+    }
     const paths = this.resolvePaths();
     const fingerprint = `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}`;
     const now = Date.now();
@@ -175,52 +279,7 @@ export class GoogleAuthManager {
       };
     }
 
-    // Priority 1: Service Account JSON (never expires, zero browser re-login)
-    const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
-    if (sa && sa.type === "service_account" && sa.private_key && sa.client_email) {
-      const iat = Math.floor(now / 1000);
-      const tokenUri = sa.token_uri || TOKEN_URL;
-      const assertion = signRs256Jwt(
-        {
-          iss: sa.client_email,
-          scope: SCOPES.join(" "),
-          aud: tokenUri,
-          iat,
-          exp: iat + 3600,
-        },
-        sa.private_key,
-      );
-
-      const form = new URLSearchParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion,
-      }).toString();
-
-      const resp = await httpRequest(tokenUri, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: form,
-      });
-      const parsed = JSON.parse(resp.body.toString("utf8")) as {
-        access_token: string;
-        expires_in?: number;
-      };
-      const expiresAt = now + Number(parsed.expires_in ?? 3600) * 1000;
-      this.cache = {
-        accessToken: parsed.access_token,
-        expiresAt,
-        mode: "service_account",
-        identity: sa.client_email,
-        keyFingerprint: fingerprint,
-      };
-      return {
-        accessToken: parsed.access_token,
-        mode: "service_account",
-        identity: sa.client_email,
-      };
-    }
-
-    // Priority 2: OAuth 2.0 Refresh Token
+    // Priority 1: OAuth 2.0 Refresh Token (personal Google account login takes precedence)
     const oauthClient = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
     const oauthToken = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
     if (oauthClient && oauthToken?.refresh_token) {
@@ -265,8 +324,53 @@ export class GoogleAuthManager {
       };
     }
 
+    // Priority 2: Service Account JSON (used when no active OAuth token exists)
+    const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
+    if (sa && sa.type === "service_account" && sa.private_key && sa.client_email) {
+      const iat = Math.floor(now / 1000);
+      const tokenUri = sa.token_uri || TOKEN_URL;
+      const assertion = signRs256Jwt(
+        {
+          iss: sa.client_email,
+          scope: SCOPES.join(" "),
+          aud: tokenUri,
+          iat,
+          exp: iat + 3600,
+        },
+        sa.private_key,
+      );
+
+      const form = new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion,
+      }).toString();
+
+      const resp = await httpRequest(tokenUri, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: form,
+      });
+      const parsed = JSON.parse(resp.body.toString("utf8")) as {
+        access_token: string;
+        expires_in?: number;
+      };
+      const expiresAt = now + Number(parsed.expires_in ?? 3600) * 1000;
+      this.cache = {
+        accessToken: parsed.access_token,
+        expiresAt,
+        mode: "service_account",
+        identity: sa.client_email,
+        keyFingerprint: fingerprint,
+      };
+      return {
+        accessToken: parsed.access_token,
+        mode: "service_account",
+        identity: sa.client_email,
+      };
+    }
+
     throw new Error(
-      `No Google credentials found. Open Settings → Google Docs to paste your Service Account JSON (recommended, never expires) or configure OAuth 2.0.`,
+      `No Google credentials found. Sign in with Google OAuth 2.0 or paste your Service Account JSON in Settings → Google Docs.`,
     );
   }
 
@@ -279,6 +383,19 @@ export class GoogleAuthManager {
     const serviceAccountPresent = Boolean(sa && sa.type === "service_account" && sa.client_email && sa.private_key);
     const oauthClientPresent = Boolean(oauthClient);
     const oauthTokenPresent = Boolean(oauthToken?.refresh_token);
+
+    if (this.signedOut) {
+      return {
+        authenticated: false,
+        activeMode: "unconfigured" as const,
+        identity: null,
+        serviceAccountPath: paths.serviceAccountPath,
+        serviceAccountPresent,
+        oauthClientPresent,
+        oauthTokenPresent,
+        error: null,
+      };
+    }
 
     if (!serviceAccountPresent && !(oauthClientPresent && oauthTokenPresent)) {
       return {
@@ -333,6 +450,7 @@ export class GoogleAuthManager {
         throw new Error('Not a valid Google Service Account JSON (requires "type": "service_account", "client_email", and "private_key").');
       }
       await writeSecretJsonFile(paths.serviceAccountPath, parsed);
+      this.signedOut = false;
       this.invalidateCache();
       // Immediately test live token issuance
       const auth = await this.getAccessToken(true);
@@ -423,5 +541,359 @@ export class GoogleAuthManager {
         ? "OAuth 2.0 authorized with persistent refresh token."
         : "Authorized, but Google did not return a refresh_token (revoke prior app access and retry if needed).",
     };
+  }
+
+  private clearLoopbackTimer(session: LoopbackSession): void {
+    if (session.timeoutTimer !== null) {
+      clearTimeout(session.timeoutTimer);
+      session.timeoutTimer = null;
+    }
+  }
+
+  private closeLoopbackServer(session: LoopbackSession): void {
+    this.clearLoopbackTimer(session);
+    const server = session.server;
+    session.server = null;
+    if (!server) return;
+    try {
+      server.close();
+    } catch {}
+    try {
+      (server as http.Server & { closeAllConnections?: () => void }).closeAllConnections?.();
+    } catch {}
+  }
+
+  private sendLoopbackHtml(
+    res: http.ServerResponse,
+    statusCode: number,
+    html: string,
+    onFinished?: () => void,
+  ): void {
+    try {
+      res.writeHead(statusCode, {
+        "Content-Type": "text/html; charset=utf-8",
+        Connection: "close",
+      });
+      res.end(html, () => {
+        onFinished?.();
+      });
+    } catch {
+      onFinished?.();
+    }
+  }
+
+  successHtml(identity?: string | null): string {
+    const identityHtml =
+      identity && identity.trim()
+        ? `<p style="font-size:13px;color:#1F1F1F;line-height:1.6;margin:10px 0 0;font-weight:500">${escapeHtml(identity.trim())}</p>`
+        : "";
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录成功 / Signed in successfully</title></head><body style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F8FAFD;color:#1F1F1F;margin:0"><div style="max-width:460px;background:#fff;border:1px solid #E0E3E7;border-radius:16px;padding:28px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.05)"><div style="width:64px;height:64px;border-radius:32px;background:#E6F4EA;color:#0F9D58;font-size:38px;line-height:64px;font-weight:700;margin:0 auto 14px">✓</div><h1 style="font-size:20px;margin:0 0 4px">登录成功</h1><h2 style="font-size:15px;font-weight:500;color:#5F6368;margin:0">Signed in successfully</h2>${identityHtml}<p style="font-size:13px;color:#5F6368;line-height:1.6;margin:16px 0 0">您可以关闭此标签页并返回 Paseo</p><p style="font-size:12.5px;color:#80868B;line-height:1.6;margin:4px 0 0">You can close this tab and return to Paseo.</p></div></body></html>`;
+  }
+
+  private failureHtml(message: string): string {
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google 认证未完成</title></head><body style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F8FAFD;color:#1F1F1F;margin:0"><div style="max-width:460px;background:#fff;border:1px solid #E0E3E7;border-radius:16px;padding:28px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.05)"><div style="font-size:40px;line-height:1">⚠️</div><h1 style="font-size:18px;margin:14px 0 8px">Google 认证未完成</h1><p style="font-size:13px;color:#5F6368;line-height:1.6;margin:0">${escapeHtml(message)}</p><p style="font-size:12px;color:#80868B;margin:12px 0 0">请返回 Paseo 重试。</p></div></body></html>`;
+  }
+
+  private async exchangeLoopbackCode(session: LoopbackSession, code: string): Promise<void> {
+    const form = new URLSearchParams({
+      code,
+      client_id: session.clientId,
+      client_secret: session.clientSecret,
+      code_verifier: session.codeVerifier,
+      redirect_uri: session.redirectUri,
+      grant_type: "authorization_code",
+    }).toString();
+    const resp = await httpRequest(TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form,
+    });
+    const tokenResp = JSON.parse(resp.body.toString("utf8")) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!tokenResp.access_token) {
+      throw new Error("Google token response did not include an access token.");
+    }
+
+    let email: string | undefined;
+    try {
+      const infoResp = await httpRequest("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${tokenResp.access_token}` },
+      });
+      const info = JSON.parse(infoResp.body.toString("utf8")) as { email?: unknown };
+      if (typeof info.email === "string" && info.email.trim()) {
+        email = info.email.trim();
+      }
+    } catch {
+      // Email is best-effort metadata; token persistence must still succeed.
+    }
+
+    const paths = this.resolvePaths();
+    const existing = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
+    const refreshToken = tokenResp.refresh_token ?? existing?.refresh_token;
+    const tokenData: OAuthTokenJson = {
+      access_token: tokenResp.access_token,
+      ...(refreshToken ? { refresh_token: refreshToken } : {}),
+      expires_at: Date.now() + Number(tokenResp.expires_in ?? 3600) * 1000,
+      ...(email ? { email } : {}),
+    };
+    await writeSecretJsonFile(paths.oauthTokenPath, tokenData);
+    this.signedOut = false;
+    this.invalidateCache();
+    session.identity = email ?? "OAuth 2.0 User";
+    session.error = null;
+  }
+
+  private async handleLoopbackRequest(
+    session: LoopbackSession,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      this.sendLoopbackHtml(res, 400, this.failureHtml("Invalid request."));
+      return;
+    }
+    if (reqUrl.pathname !== "/oauth/callback") {
+      this.sendLoopbackHtml(res, 404, this.failureHtml("Not found."));
+      return;
+    }
+
+    const receivedState = reqUrl.searchParams.get("state") ?? "";
+    if (!receivedState || receivedState !== session.state) {
+      this.sendLoopbackHtml(res, 400, this.failureHtml("Invalid OAuth state. Request rejected."));
+      return;
+    }
+
+    const oauthError = reqUrl.searchParams.get("error");
+    if (oauthError) {
+      session.status = "error";
+      session.error = reqUrl.searchParams.get("error_description") || oauthError;
+      session.identity = null;
+      this.clearLoopbackTimer(session);
+      this.sendLoopbackHtml(res, 200, this.failureHtml(session.error), () => {
+        this.closeLoopbackServer(session);
+      });
+      return;
+    }
+
+    const code = (reqUrl.searchParams.get("code") ?? "").trim();
+    if (!code) {
+      session.status = "error";
+      session.error = "Missing authorization code.";
+      session.identity = null;
+      this.clearLoopbackTimer(session);
+      this.sendLoopbackHtml(res, 400, this.failureHtml(session.error), () => {
+        this.closeLoopbackServer(session);
+      });
+      return;
+    }
+
+    try {
+      await this.exchangeLoopbackCode(session, code);
+      session.status = "completed";
+      this.clearLoopbackTimer(session);
+      this.sendLoopbackHtml(res, 200, this.successHtml(session.identity), () => {
+        this.closeLoopbackServer(session);
+      });
+    } catch (error) {
+      session.status = "error";
+      session.error = error instanceof Error ? error.message : String(error);
+      session.identity = null;
+      this.clearLoopbackTimer(session);
+      this.sendLoopbackHtml(res, 200, this.failureHtml(session.error), () => {
+        this.closeLoopbackServer(session);
+      });
+    }
+  }
+
+  async startOAuthLoopback(): Promise<{
+    sessionId: string;
+    authUrl: string;
+    redirectUri: string;
+  }> {
+    const paths = this.resolvePaths();
+    const raw = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
+    if (!raw) {
+      throw new Error(`OAuth client JSON not found at ${paths.oauthClientPath}`);
+    }
+    const { clientId, clientSecret } = extractOAuthClient(raw);
+
+    if (this.loopbackSession) {
+      if (this.loopbackSession.status === "pending") {
+        this.loopbackSession.status = "expired";
+        this.loopbackSession.error = "Superseded by a new OAuth login session.";
+      }
+      this.closeLoopbackServer(this.loopbackSession);
+      this.loopbackSession = null;
+    }
+
+    const sessionId = crypto.randomBytes(16).toString("hex");
+    const state = crypto.randomBytes(24).toString("hex");
+    const { codeVerifier, codeChallenge } = generatePkcePair();
+
+    const session: LoopbackSession = {
+      sessionId,
+      status: "pending",
+      identity: null,
+      error: null,
+      server: null,
+      timeoutTimer: null,
+      clientId,
+      clientSecret,
+      redirectUri: "",
+      state,
+      codeVerifier,
+    };
+
+    const server = http.createServer((req, res) => {
+      void this.handleLoopbackRequest(session, req, res);
+    });
+
+    const rawPort = Number(this.getSettings().oauthLoopbackPort ?? 0);
+    const requestedPort =
+      Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : 0;
+
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: NodeJS.ErrnoException) => {
+        server.removeListener("listening", onListening);
+        if (error.code === "EADDRINUSE") {
+          reject(
+            new Error(
+              `OAuth 回调端口 ${requestedPort} 已被占用，请关闭占用该端口的程序，或在设置中将 OAuth 回调端口改为 0（自动随机端口）。`,
+            ),
+          );
+          return;
+        }
+        reject(error);
+      };
+      const onListening = () => {
+        server.removeListener("error", onError);
+        resolve();
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(requestedPort, "127.0.0.1");
+    });
+
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      try {
+        server.close();
+      } catch {}
+      throw new Error("Unable to determine OAuth loopback server port.");
+    }
+
+    session.server = server;
+    session.redirectUri = `http://127.0.0.1:${address.port}/oauth/callback`;
+    const authUrl = buildOAuthLoopbackAuthUrl({
+      clientId,
+      redirectUri: session.redirectUri,
+      state,
+      codeChallenge,
+    });
+
+    session.timeoutTimer = setTimeout(() => {
+      if (session.status !== "pending") return;
+      session.status = "expired";
+      session.error = "OAuth login timed out. Please try again.";
+      session.identity = null;
+      this.closeLoopbackServer(session);
+    }, this.loopbackTimeoutMs);
+    try {
+      (session.timeoutTimer as NodeJS.Timeout & { unref?: () => void }).unref?.();
+    } catch {}
+
+    this.loopbackSession = session;
+    return { sessionId, authUrl, redirectUri: session.redirectUri };
+  }
+
+  getOAuthLoopbackStatus(sessionId: string): OAuthLoopbackStatusResult {
+    const session = this.loopbackSession;
+    if (!session || session.sessionId !== sessionId) {
+      return { status: "idle", identity: null, error: null };
+    }
+    return {
+      status: session.status,
+      identity: session.identity,
+      error: session.error,
+    };
+  }
+
+  async completeOAuthLoopbackManual(
+    sessionId: string,
+    callbackUrlOrCode: string,
+  ): Promise<{ ok: boolean; identity: string | null; message: string }> {
+    const session = this.loopbackSession;
+    if (!session || session.sessionId !== sessionId) {
+      throw new Error("OAuth 登录会话不存在或已失效，请重新发起登录。");
+    }
+    if (session.status !== "pending") {
+      throw new Error("当前 OAuth 登录会话已结束，请重新发起登录。");
+    }
+    const code = parseLoopbackManualInput(callbackUrlOrCode, session.state);
+    try {
+      await this.exchangeLoopbackCode(session, code);
+    } catch (error) {
+      session.status = "error";
+      session.error = error instanceof Error ? error.message : String(error);
+      session.identity = null;
+      this.closeLoopbackServer(session);
+      throw error;
+    }
+    session.status = "completed";
+    this.closeLoopbackServer(session);
+    return {
+      ok: true,
+      identity: session.identity,
+      message: session.identity
+        ? `Google 登录成功：${session.identity}`
+        : "Google 登录成功",
+    };
+  }
+
+  cancelOAuthLoopback(): void {
+    const session = this.loopbackSession;
+    this.loopbackSession = null;
+    if (session) {
+      this.closeLoopbackServer(session);
+      if (session.status === "pending") {
+        session.status = "expired";
+        session.error = "OAuth login cancelled.";
+        session.identity = null;
+      }
+    }
+  }
+
+  async signOut(): Promise<void> {
+    this.invalidateCache();
+    this.signedOut = true;
+    const paths = this.resolvePaths();
+    try {
+      await fs.rm(paths.oauthTokenPath, { force: true });
+    } catch {
+      // Token file may not exist; sign-out still revokes in-memory access.
+    }
+  }
+
+  async resumeServiceAccount(): Promise<{
+    accessToken: string;
+    mode: "service_account" | "oauth2";
+    identity: string;
+  }> {
+    this.signedOut = false;
+    this.invalidateCache();
+    const paths = this.resolvePaths();
+    const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
+    if (!(sa && sa.type === "service_account" && sa.private_key && sa.client_email)) {
+      throw new Error(
+        `Service Account JSON not found or invalid at ${paths.serviceAccountPath}.`,
+      );
+    }
+    return this.getAccessToken(true);
   }
 }

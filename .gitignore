@@ -5,3 +5,5 @@ dist/
 service-account*.json
 oauth-*.json
 credentials*.json
+client_secret_*.json
+paseo.json

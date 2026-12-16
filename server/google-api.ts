@@ -1,4 +1,4 @@
-import type { CreatableFileKind, DocComment, DriveFile, FileKind, SheetTab } from "../shared/rpc";
+import type { CreatableFileKind, DocComment, DriveFile, DriveSection, FileKind, SheetTab } from "../shared/rpc";
 import type { GoogleAuthManager } from "./google-auth";
 import { httpRequest } from "./http-client";
 
@@ -13,7 +13,7 @@ const SHEET_MIME = "application/vnd.google-apps.spreadsheet";
 const SLIDE_MIME = "application/vnd.google-apps.presentation";
 const MARKDOWN_MIME = "text/markdown";
 
-interface RawDriveFile {
+export interface RawDriveFile {
   id: string;
   name?: string;
   mimeType?: string;
@@ -21,7 +21,15 @@ interface RawDriveFile {
   webViewLink?: string;
   parents?: string[];
   owners?: Array<{ emailAddress?: string; displayName?: string }>;
+  size?: string | number;
+  starred?: boolean;
+  shared?: boolean;
 }
+
+export const DRIVE_FILE_FIELDS =
+  "id,name,mimeType,modifiedTime,webViewLink,parents,owners(displayName,emailAddress),size,starred,shared";
+
+const DRIVE_FILES_FIELDS = `files(${DRIVE_FILE_FIELDS})`;
 
 interface DocsParagraphElement {
   textRun?: { content?: string };
@@ -120,11 +128,14 @@ function buildUrls(id: string, kind: FileKind, fallbackWebLink?: string) {
   };
 }
 
-function normalizeDriveFile(raw: RawDriveFile): DriveFile {
+export function normalizeDriveFile(raw: RawDriveFile): DriveFile {
   const mimeType = raw.mimeType ?? "";
   const name = raw.name ?? "Untitled";
   const fileKind = classifyFileKind(mimeType, name);
   const urls = buildUrls(raw.id, fileKind, raw.webViewLink);
+  const owner = raw.owners?.[0];
+  const parsedSize =
+    raw.size === undefined || raw.size === null || raw.size === "" ? Number.NaN : Number(raw.size);
   return {
     id: raw.id,
     name,
@@ -136,7 +147,82 @@ function normalizeDriveFile(raw: RawDriveFile): DriveFile {
     embedUrl: urls.embedUrl,
     embedMinimalUrl: urls.embedMinimalUrl,
     parents: raw.parents ?? [],
-    ownerEmail: raw.owners?.[0]?.emailAddress ?? null,
+    ownerEmail: owner?.emailAddress ?? null,
+    ownerName: owner?.displayName ?? null,
+    size: Number.isFinite(parsedSize) ? parsedSize : null,
+    starred: Boolean(raw.starred),
+    shared: Boolean(raw.shared),
+  };
+}
+
+export interface BuildDriveListQueryInput {
+  section?: DriveSection;
+  folderId?: string;
+  query?: string;
+  fileKind?: "all" | "doc" | "sheet" | "slide" | "markdown" | "folder";
+  isServiceAccount?: boolean;
+  pageSize?: number;
+  omitRootParent?: boolean;
+}
+
+export interface BuiltDriveListQuery {
+  section: DriveSection;
+  q: string;
+  orderBy: string;
+  pageSize: number;
+  fields: string;
+}
+
+export function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): BuiltDriveListQuery {
+  const section: DriveSection = input.section ?? "my-drive";
+  const folderId = (input.folderId ?? "").trim();
+  const queryText = (input.query ?? "").trim();
+  const filterKind = input.fileKind ?? "all";
+  const pageSize = Math.min(Math.max(input.pageSize ?? 80, 1), 100);
+
+  const typeClauseMap: Record<string, string> = {
+    folder: `mimeType = '${FOLDER_MIME}'`,
+    all: `(mimeType = '${FOLDER_MIME}' or mimeType = '${DOC_MIME}' or mimeType = '${SHEET_MIME}' or mimeType = '${SLIDE_MIME}' or mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
+    doc: `mimeType = '${DOC_MIME}'`,
+    sheet: `mimeType = '${SHEET_MIME}'`,
+    slide: `mimeType = '${SLIDE_MIME}'`,
+    markdown: `(mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
+  };
+
+  const clauses: string[] = [];
+  if (section === "trash") {
+    clauses.push("trashed = true");
+  } else if (section === "starred") {
+    clauses.push("trashed = false", "starred = true");
+  } else if (section === "shared") {
+    clauses.push("trashed = false", "sharedWithMe = true");
+  } else if (section === "recent") {
+    clauses.push("trashed = false", `mimeType != '${FOLDER_MIME}'`);
+  } else {
+    clauses.push("trashed = false");
+    if (folderId) {
+      clauses.push(`'${escapeDriveQueryValue(folderId)}' in parents`);
+    } else if (!input.isServiceAccount && !input.omitRootParent) {
+      clauses.push("'root' in parents");
+    }
+  }
+
+  clauses.push(typeClauseMap[filterKind] ?? typeClauseMap.all!);
+  if (queryText) {
+    const escaped = escapeDriveQueryValue(queryText);
+    clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
+  }
+
+  return {
+    section,
+    q: clauses.join(" and "),
+    orderBy: section === "recent" ? "viewedByMeTime desc, modifiedTime desc" : "folder,modifiedTime desc",
+    pageSize,
+    fields: DRIVE_FILES_FIELDS,
   };
 }
 
@@ -253,6 +339,20 @@ export function extractMarkdownFallback(doc: RawGoogleDoc): string {
   return lines.join("\n").trim();
 }
 
+export const SERVICE_ACCOUNT_QUOTA_MESSAGE =
+  "当前为 Service Account（服务账号）模式，Google 不再为服务账号提供个人 Drive 新建配额（仅可编辑已有共享文档，或在 Google Workspace 共享云端硬盘中新建）。请点击右上角头像退出，切换为个人 Google 账号（OAuth 2.0）登录即可正常新建文件。";
+
+export function friendlyDriveCreateError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (
+    /Service Accounts do not have storage quota/i.test(message) ||
+    /storageQuotaExceeded/i.test(message)
+  ) {
+    return new Error(SERVICE_ACCOUNT_QUOTA_MESSAGE);
+  }
+  return error instanceof Error ? error : new Error(message);
+}
+
 export class GoogleDocsApi {
   constructor(private readonly auth: GoogleAuthManager) {}
 
@@ -265,7 +365,7 @@ export class GoogleDocsApi {
     const headers = await this.authHeaders();
     const params = new URLSearchParams({
       supportsAllDrives: "true",
-      fields: "id,name,mimeType,modifiedTime,webViewLink,parents,owners(emailAddress)",
+      fields: DRIVE_FILE_FIELDS,
     });
     const resp = await httpRequest(
       `${DRIVE_API}/files/${encodeURIComponent(documentId)}?${params.toString()}`,
@@ -278,73 +378,80 @@ export class GoogleDocsApi {
     query?: string;
     folderId?: string;
     fileKind?: "all" | "doc" | "sheet" | "slide" | "markdown";
+    section?: DriveSection;
     pageSize?: number;
   }) {
-    const headers = await this.authHeaders();
+    const authInfo = await this.auth.getAccessToken();
+    const headers = { Authorization: `Bearer ${authInfo.accessToken}` };
     const queryText = (input.query ?? "").trim();
     const folderId = (input.folderId ?? "").trim();
     const filterKind = input.fileKind ?? "all";
-    const pageSize = Math.min(Math.max(input.pageSize ?? 80, 1), 100);
+    const section: DriveSection = input.section ?? "my-drive";
+    const isServiceAccount = authInfo.mode === "service_account";
 
-    const typeClauseMap: Record<string, string> = {
-      all: `(mimeType = '${FOLDER_MIME}' or mimeType = '${DOC_MIME}' or mimeType = '${SHEET_MIME}' or mimeType = '${SLIDE_MIME}' or mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
-      doc: `mimeType = '${DOC_MIME}'`,
-      sheet: `mimeType = '${SHEET_MIME}'`,
-      slide: `mimeType = '${SLIDE_MIME}'`,
-      markdown: `(mimeType = '${MARKDOWN_MIME}' or mimeType = 'text/x-markdown' or name contains '.md')`,
-    };
-
-    const clauses = ["trashed = false", typeClauseMap[filterKind] ?? typeClauseMap.all!];
-    if (folderId) {
-      const safeFolder = folderId.replace(/'/g, "\\'");
-      clauses.push(`'${safeFolder}' in parents`);
-    }
-    if (queryText) {
-      const escaped = queryText.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-      clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
-    }
-
-    const params = new URLSearchParams({
-      q: clauses.join(" and "),
-      pageSize: String(pageSize),
-      orderBy: "folder,modifiedTime desc",
-      supportsAllDrives: "true",
-      includeItemsFromAllDrives: "true",
-      fields: "files(id,name,mimeType,modifiedTime,webViewLink,parents,owners(emailAddress))",
-    });
-
-    const resp = await httpRequest(`${DRIVE_API}/files?${params.toString()}`, { headers });
-    const rawFiles = (JSON.parse(resp.body.toString("utf8")) as { files?: RawDriveFile[] }).files ?? [];
-
-    let rawFolders: RawDriveFile[];
-    if (folderId || queryText || filterKind !== "all") {
-      const folderParams = new URLSearchParams({
-        q: `trashed = false and mimeType = '${FOLDER_MIME}'`,
-        pageSize: "50",
-        orderBy: "name",
+    const fetchRawFiles = async (built: BuiltDriveListQuery): Promise<RawDriveFile[]> => {
+      const params = new URLSearchParams({
+        q: built.q,
+        pageSize: String(built.pageSize),
+        orderBy: built.orderBy,
         supportsAllDrives: "true",
         includeItemsFromAllDrives: "true",
-        fields: "files(id,name,mimeType,modifiedTime,webViewLink,parents,owners(emailAddress))",
+        fields: built.fields,
       });
-      const fResp = await httpRequest(`${DRIVE_API}/files?${folderParams.toString()}`, { headers });
-      rawFolders = (JSON.parse(fResp.body.toString("utf8")) as { files?: RawDriveFile[] }).files ?? [];
+      const resp = await httpRequest(`${DRIVE_API}/files?${params.toString()}`, { headers });
+      return (JSON.parse(resp.body.toString("utf8")) as { files?: RawDriveFile[] }).files ?? [];
+    };
+
+    let omitRootParent = false;
+    let rawFiles = await fetchRawFiles(
+      buildDriveListQuery({
+        section,
+        folderId,
+        query: queryText,
+        fileKind: filterKind,
+        isServiceAccount,
+        pageSize: input.pageSize,
+      }),
+    );
+
+    // OAuth personal accounts may have files outside the Drive root pseudo-parent
+    // (e.g. only shared files). Fall back to all accessible non-trashed items.
+    if (section === "my-drive" && !folderId && !isServiceAccount && rawFiles.length === 0) {
+      omitRootParent = true;
+      rawFiles = await fetchRawFiles(
+        buildDriveListQuery({
+          section,
+          folderId,
+          query: queryText,
+          fileKind: filterKind,
+          isServiceAccount,
+          pageSize: input.pageSize,
+          omitRootParent: true,
+        }),
+      );
+    }
+
+    let rawFolders: RawDriveFile[];
+    if (filterKind !== "all") {
+      const folderQuery = buildDriveListQuery({
+        section,
+        folderId,
+        query: queryText,
+        fileKind: "folder",
+        isServiceAccount,
+        pageSize: 50,
+        omitRootParent,
+      });
+      rawFolders = await fetchRawFiles(folderQuery);
     } else {
-      rawFolders = rawFiles.filter((f) => f.mimeType === FOLDER_MIME);
+      rawFolders = rawFiles.filter((file) => file.mimeType === FOLDER_MIME);
     }
 
     const folders = rawFolders.map(normalizeDriveFile);
     const files = rawFiles
       .map(normalizeDriveFile)
-      .filter((f) => {
-        if (f.isFolder) return false;
-        if (f.fileKind === "markdown") {
-          return (
-            f.mimeType === MARKDOWN_MIME ||
-            f.mimeType === "text/x-markdown" ||
-            f.name.toLowerCase().endsWith(".md") ||
-            f.name.toLowerCase().endsWith(".markdown")
-          );
-        }
+      .filter((file) => {
+        if (file.isFolder) return false;
         return true;
       });
 
@@ -720,6 +827,19 @@ export class GoogleDocsApi {
     content?: string;
     folderId?: string;
   }) {
+    try {
+      return await this.createDocumentInner(input);
+    } catch (error) {
+      throw friendlyDriveCreateError(error);
+    }
+  }
+
+  private async createDocumentInner(input: {
+    title: string;
+    fileKind?: CreatableFileKind;
+    content?: string;
+    folderId?: string;
+  }) {
     const fileKind: CreatableFileKind = input.fileKind ?? "doc";
     const folderId = (input.folderId ?? "").trim();
     const rawTitle = input.title.trim();
@@ -837,6 +957,123 @@ export class GoogleDocsApi {
       embedUrl: urls.embedUrl,
       embedMinimalUrl: urls.embedMinimalUrl,
     };
+  }
+
+  async getDriveAbout(): Promise<{
+    displayName: string | null;
+    emailAddress: string | null;
+    storageLimit: number | null;
+    storageUsage: number | null;
+  }> {
+    try {
+      const headers = await this.authHeaders();
+      const params = new URLSearchParams({
+        fields: "user(displayName,emailAddress),storageQuota(limit,usage)",
+      });
+      const resp = await httpRequest(`${DRIVE_API}/about?${params.toString()}`, { headers });
+      const data = JSON.parse(resp.body.toString("utf8")) as {
+        user?: { displayName?: string; emailAddress?: string };
+        storageQuota?: { limit?: string | number; usage?: string | number };
+      };
+      const toNumberOrNull = (value: string | number | undefined): number | null => {
+        if (value === undefined || value === null || value === "") return null;
+        const num = Number(value);
+        return Number.isFinite(num) ? num : null;
+      };
+      return {
+        displayName: data.user?.displayName ?? null,
+        emailAddress: data.user?.emailAddress ?? null,
+        storageLimit: toNumberOrNull(data.storageQuota?.limit),
+        storageUsage: toNumberOrNull(data.storageQuota?.usage),
+      };
+    } catch {
+      return {
+        displayName: null,
+        emailAddress: null,
+        storageLimit: null,
+        storageUsage: null,
+      };
+    }
+  }
+
+  async createFolder(input: { name: string; parentId?: string }): Promise<DriveFile> {
+    try {
+      return await this.createFolderInner(input);
+    } catch (error) {
+      throw friendlyDriveCreateError(error);
+    }
+  }
+
+  private async createFolderInner(input: { name: string; parentId?: string }): Promise<DriveFile> {
+    const name = input.name.trim();
+    if (!name) {
+      throw new Error("Folder name is required.");
+    }
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const meta: Record<string, unknown> = {
+      name,
+      mimeType: FOLDER_MIME,
+    };
+    const parentId = (input.parentId ?? "").trim();
+    if (parentId) {
+      meta.parents = [parentId];
+    }
+    const params = new URLSearchParams({
+      supportsAllDrives: "true",
+      fields: DRIVE_FILE_FIELDS,
+    });
+    const resp = await httpRequest(`${DRIVE_API}/files?${params.toString()}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(meta),
+    });
+    return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
+  }
+
+  async fileAction(input: {
+    fileId: string;
+    action: "rename" | "star" | "unstar" | "trash" | "restore";
+    name?: string;
+  }): Promise<DriveFile> {
+    const fileId = input.fileId.trim();
+    if (!fileId) {
+      throw new Error("fileId is required.");
+    }
+    const patch: Record<string, unknown> = {};
+    if (input.action === "rename") {
+      const name = (input.name ?? "").trim();
+      if (!name) {
+        throw new Error("New file name is required for rename.");
+      }
+      patch.name = name;
+    } else if (input.action === "star") {
+      patch.starred = true;
+    } else if (input.action === "unstar") {
+      patch.starred = false;
+    } else if (input.action === "trash") {
+      patch.trashed = true;
+    } else if (input.action === "restore") {
+      patch.trashed = false;
+    }
+
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const params = new URLSearchParams({
+      supportsAllDrives: "true",
+      fields: DRIVE_FILE_FIELDS,
+    });
+    const resp = await httpRequest(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params.toString()}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify(patch),
+      },
+    );
+    return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
   }
 
   async listComments(rawDocId: string): Promise<{ documentId: string; comments: DocComment[] }> {

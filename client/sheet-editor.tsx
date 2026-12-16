@@ -1,9 +1,11 @@
-import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SheetTab } from "../shared/rpc";
+import { pluginSettings } from "../shared/settings";
 import { getGooglePalette } from "./google-theme";
+import { getStrings, resolveLocale } from "./i18n";
 import { openExternal } from "./web";
 
 function colLetter(index: number): string {
@@ -64,6 +66,11 @@ export function GoogleSheetEditor({
   onSave: (sheetTitle: string, rows: string[][]) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
+  const settingsState = useSettings(pluginSettings);
+  const locale = resolveLocale(
+    settingsState.status === "ready" ? settingsState.values.uiLanguage : "auto",
+  );
+  const t = useMemo(() => getStrings(locale), [locale]);
   const [activeTabIdx, setActiveTabIdx] = useState(0);
   const activeTab = tabs[activeTabIdx] ?? tabs[0] ?? { title: "Sheet1", sheetId: 0, rows: [] };
 
@@ -133,7 +140,7 @@ export function GoogleSheetEditor({
           }}
         >
           <Text style={{ flex: 1, fontSize: 12, color: g.textPrimary, lineHeight: 18 }}>
-            当前通过 Drive 只读模式加载表格。如需在 Paseo 桌面端直接编辑并写回单元格，请在 Google Cloud 启用 Google Sheets API（免费，1 次点击）。
+            {t.sheetReadOnlyNotice}
             {sheetsApiHint ? ` (${sheetsApiHint.slice(0, 100)})` : ""}
           </Text>
           <Pressable
@@ -153,7 +160,7 @@ export function GoogleSheetEditor({
           >
             <Icon name="ExternalLink" size={12} color="#FFFFFF" />
             <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#FFFFFF" }}>
-              去启用 Sheets API
+              {t.sheetEnableApi}
             </Text>
           </Pressable>
         </View>
@@ -194,7 +201,7 @@ export function GoogleSheetEditor({
           value={activeValue}
           editable={sheetsApiEnabled}
           onChangeText={(val) => updateCell(selectedCell.r, selectedCell.c, val)}
-          placeholder={sheetsApiEnabled ? "输入文本、数值或公式（如 =SUM(B2:B5)）..." : "只读预览（启用 Sheets API 后可编辑）"}
+          placeholder={sheetsApiEnabled ? t.sheetCellPlaceholder : t.sheetCellPlaceholderReadonly}
           placeholderTextColor={g.textSecondary}
           style={{
             flex: 1,
@@ -224,7 +231,7 @@ export function GoogleSheetEditor({
                 backgroundColor: g.headerBg,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>+ 行</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>{t.sheetAddRow}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -238,7 +245,7 @@ export function GoogleSheetEditor({
                 backgroundColor: g.headerBg,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>+ 列</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>{t.sheetAddCol}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -252,7 +259,7 @@ export function GoogleSheetEditor({
                 backgroundColor: g.headerBg,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textSecondary }}>- 末行</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textSecondary }}>{t.sheetRemoveLastRow}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -271,7 +278,7 @@ export function GoogleSheetEditor({
             >
               <Icon name="Check" size={12} color="#FFFFFF" />
               <Text style={{ fontSize: 12, fontWeight: "700", color: "#FFFFFF" }}>
-                {saving ? "保存中..." : "保存到 Sheets"}
+                {saving ? t.commonSaving : t.sheetSave}
               </Text>
             </Pressable>
           </View>
@@ -451,7 +458,7 @@ export function GoogleSheetEditor({
           );
         })}
         <Text style={{ marginLeft: "auto", fontSize: 11, color: g.textSecondary }}>
-          {grid.length} 行 × {colCount} 列{dirty ? " · 有未保存修改" : ""}
+          {grid.length} {t.sheetSummaryRows} × {colCount} {t.sheetSummaryCols}{dirty ? t.sheetSummaryDirty : ""}
         </Text>
       </View>
     </View>

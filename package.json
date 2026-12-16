@@ -1,6 +1,6 @@
 {
   "name": "paseo-plugin-google-docs",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "description": "Browse, view, edit, and create Google Docs directly inside Paseo, with permanent Service Account & OAuth 2.0 auth and automatic agent tools.",
   "license": "MIT",
   "files": [
@@ -17,7 +17,8 @@
     "assets/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.3",
@@ -27,6 +28,7 @@
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
     "zod": "^4.4.3"
   }
 }

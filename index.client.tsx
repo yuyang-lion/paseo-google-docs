@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { GoogleDocsScreen, GoogleDocsWorkspacePanel } from "./client/google-docs-workbench";
+import { GoogleDrivePanel } from "./client/google-drive-panel";
 import { GoogleDocsSettingsScreen } from "./client/settings-screen";
 
 function GoogleDocsSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
@@ -17,7 +17,7 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "google-docs",
     title: "Google Docs",
-    Component: GoogleDocsScreen,
+    Component: GoogleDrivePanel,
   });
 
   client.addSidebarHeaderItem({
@@ -31,7 +31,7 @@ export default function contribute(client: PluginClientContext) {
     title: "Google Docs",
     icon: "FileText",
     locations: ["workspace", "explorer"],
-    Component: GoogleDocsWorkspacePanel,
+    Component: GoogleDrivePanel,
   });
 
   client.addSettingsScreen({

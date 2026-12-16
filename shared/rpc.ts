@@ -19,6 +19,10 @@ export const driveFileSchema = z.object({
   embedMinimalUrl: z.string(),
   parents: z.array(z.string()),
   ownerEmail: z.string().nullable(),
+  ownerName: z.string().nullable(),
+  size: z.number().nullable(),
+  starred: z.boolean(),
+  shared: z.boolean(),
 });
 
 export type DriveFile = z.infer<typeof driveFileSchema>;
@@ -100,12 +104,16 @@ export const oauthExchangeRpc = defineRpc({
   }),
 });
 
+export const driveSectionSchema = z.enum(["my-drive", "shared", "recent", "starred", "trash"]);
+export type DriveSection = z.infer<typeof driveSectionSchema>;
+
 export const listFilesRpc = defineRpc({
   name: "gdocs.list",
   input: z.object({
     query: z.string().optional(),
     folderId: z.string().optional(),
     fileKind: z.enum(["all", "doc", "sheet", "slide", "markdown"]).optional(),
+    section: driveSectionSchema.optional(),
     pageSize: z.number().int().min(1).max(100).optional(),
   }),
   output: z.object({
@@ -200,4 +208,97 @@ export const commentsRpc = defineRpc({
     documentId: z.string(),
     comments: z.array(docCommentSchema),
   }),
+});
+
+export const oauthLoopbackStartRpc = defineRpc({
+  name: "gdocs.oauth-loopback-start",
+  input: z.object({}),
+  output: z.object({
+    sessionId: z.string(),
+    authUrl: z.string(),
+    redirectUri: z.string(),
+  }),
+});
+
+export const oauthLoopbackStatusRpc = defineRpc({
+  name: "gdocs.oauth-loopback-status",
+  input: z.object({
+    sessionId: z.string().min(1),
+  }),
+  output: z.object({
+    status: z.enum(["pending", "completed", "error", "expired", "idle"]),
+    identity: z.string().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const oauthLoopbackCompleteRpc = defineRpc({
+  name: "gdocs.oauth-loopback-complete",
+  input: z.object({
+    sessionId: z.string().min(1),
+    callbackUrlOrCode: z.string().min(4),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    identity: z.string().nullable(),
+    message: z.string(),
+  }),
+});
+
+export const oauthLoopbackCancelRpc = defineRpc({
+  name: "gdocs.oauth-loopback-cancel",
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+  }),
+});
+
+export const signOutRpc = defineRpc({
+  name: "gdocs.sign-out",
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    message: z.string(),
+  }),
+});
+
+export const resumeServiceAccountRpc = defineRpc({
+  name: "gdocs.resume-sa",
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    authenticated: z.boolean(),
+    identity: z.string().nullable(),
+    message: z.string(),
+  }),
+});
+
+export const driveAboutRpc = defineRpc({
+  name: "gdocs.about",
+  input: z.object({}),
+  output: z.object({
+    displayName: z.string().nullable(),
+    emailAddress: z.string().nullable(),
+    storageLimit: z.number().nullable(),
+    storageUsage: z.number().nullable(),
+  }),
+});
+
+export const createFolderRpc = defineRpc({
+  name: "gdocs.create-folder",
+  input: z.object({
+    name: z.string().min(1),
+    parentId: z.string().optional(),
+  }),
+  output: driveFileSchema,
+});
+
+export const fileActionRpc = defineRpc({
+  name: "gdocs.file-action",
+  input: z.object({
+    fileId: z.string().min(1),
+    action: z.enum(["rename", "star", "unstar", "trash", "restore"]),
+    name: z.string().optional(),
+  }),
+  output: driveFileSchema,
 });
