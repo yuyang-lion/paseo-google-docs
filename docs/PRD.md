@@ -2,61 +2,154 @@
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **产品名称** | `paseo-google-docs`（Google Docs & Drive for Paseo） |
-| **当前版本** | `v0.0.6`（版本历史 × 查找替换与大纲 × Drive 批量多选与拖拽上传 × 12 个 Agent 工具） |
-| **发布目标** | `https://github.com/yuyang-lion/paseo-google-docs` & 上架 `plugins.paseo.sh` |
+| **产品名称** | `paseo-google-docs`（Google Docs & Drive for Paseo，插件 ID：`google-docs`） |
+| **文档版本** | v0.0.6（版本历史 × 查找替换与大纲 × Drive 批量多选与拖拽上传 × 12 个 Agent 工具） |
+| **运行要求** | Paseo `>=0.21.3`；纯 Node.js，零第三方运行时依赖 |
+| **代码仓库** | https://github.com/yuyang-lion/paseo-google-docs（计划上架 `plugins.paseo.sh`） |
 | **软件架构师** | Neon（架构设计、PRD/SPEC/原型/手册与代码审核） |
 | **研发工程师** | DeepSeek 4.1（编码实现与单元测试） |
 | **交互原型** | [docs/prototype.html](./prototype.html) |
+| **配套文档** | [TECH_SPEC.md](./TECH_SPEC.md) · [USER_MANUAL.md](./USER_MANUAL.md) · [TEST_PLAN.md](./TEST_PLAN.md) |
 
 ---
 
-## 1. 产品定位与核心价值
+## 1. 背景与问题陈述
 
-为 Paseo 用户在工作区右侧面板提供一套 **安全合规、原生 Google Workspace Material 3 质感、全端兼容** 的 Google Drive 与文档协作工作台，同时通过内置 12 个 Agent 工具让左侧 AI Agent 与右侧人工编辑共享同一份云端文档。
+Paseo 用户在 AI 辅助的工作流中，经常需要查阅、编辑 Google Drive 上的文档、表格与演示文稿。现状痛点：
 
-### 核心设计原则
-1. **Google 官方安全合规（RFC 8252）**：不绕过 Google 内嵌 WebView 登录限制，采用系统浏览器 OAuth 2.0 + `127.0.0.1` 回环 + PKCE `S256` + `state` CSRF 校验；同时支持 Service Account JSON（团队共享/无头服务器）。
-2. **三步自然闭环**：`点击 Google Docs → Google 身份认证页 → Material 3 Google Drive → 面板内打开 Word / Excel / PPT / Markdown`。
-3. **四大文档专业体验**：严格遵循 Google 官方色彩体系（Docs 蓝 `#2684FC`、Sheets 绿 `#0F9D58`、Slides 琥珀黄 `#F4B400`、Markdown 紫 `#7B1FA2`），均提供可编辑工作台 + 一键跳转 Chrome 原版 Google。
-4. **全球市场就绪**：全量中英双语（`zh-CN` / `en`，自动跟随系统或手动切换），零原生编译依赖，跨 macOS / Windows / Linux / Web / Mobile。
+1. **上下文割裂**：需在 Paseo 与浏览器之间反复切换，AI Agent 无法直接读写云端文档。
+2. **登录受限**：Google 禁止在内嵌 WebView 中完成 OAuth 登录，常规嵌入方案不可行。
+3. **人机协作缺位**：Agent 修改文档后，用户缺少就地审阅、评论、版本回溯的手段。
 
----
+## 2. 产品定位与目标
 
-## 2. 核心用户旅程
+为 Paseo 用户在工作区右侧面板提供一套 **安全合规、Google Workspace Material 3 质感、全端兼容** 的 Google Drive 与文档协作工作台；同时通过 12 个内置 Agent 工具，让左侧 AI Agent 与右侧人工编辑共享同一份云端文档。
+
+### 2.1 产品目标
+| 编号 | 目标 | 衡量方式 |
+| :--- | :--- | :--- |
+| G1 | 不离开 Paseo 完成 Drive 浏览与 Docs / Sheets / Slides / Markdown 编辑 | 核心路径无需跳转浏览器（仅登录授权除外） |
+| G2 | 登录合规且一次授权长期有效 | 重启后免重登；`invalid_grant` 自动自愈 |
+| G3 | Agent 与人工对同一文档协作且数据不丢失 | 乐观锁、富文本保护、安全追加、本地草稿 |
+| G4 | 中英双语、零原生依赖、全平台可用 | `zh-CN` / `en` 字典 100% 对齐；无原生编译 |
+
+### 2.2 非目标（当前版本明确不做）
+- 不提供多人实时协同光标（以乐观锁 + 评论替代）。
+- 不在面板内编辑 PDF、图片、Office 二进制文件（仅只读预览与下载）。
+- 不支持超过 10 MB 的上传、导出与图片/PDF 预览（文本预览上限 512 KB）。
+- 不接入 Google 之外的云盘服务。
+- 不在设备外存储任何用户凭据或文档内容。
+
+## 3. 目标用户与场景
+
+| 用户画像 | 典型场景 |
+| :--- | :--- |
+| 个人开发者 / 知识工作者 | 用个人 Google 账号登录，让 Agent 起草 PRD、整理会议纪要并写入 Docs |
+| 团队成员 | 通过 Service Account 访问共享文件夹，Agent 批量更新周报 Sheets / Slides 备注 |
+| 远程 / 无头服务器用户 | 在远程服务端用粘贴回调 URL 或 SSH 端口转发完成 OAuth |
+
+## 4. 设计原则
+1. **Google 官方安全合规（RFC 8252）**：系统浏览器 OAuth 2.0 + `127.0.0.1` 回环 + PKCE `S256` + `state` CSRF 校验；同时支持 Service Account JSON。
+2. **三步自然闭环**：`点击 Google Docs → Google 身份认证页 → Material 3 Google Drive → 面板内打开 Docs / Sheets / Slides / Markdown`。
+3. **专业配色体系**：Docs 蓝 `#2684FC`、Sheets 绿 `#0F9D58`、Slides 琥珀黄 `#F4B400`、Markdown 紫 `#7B1FA2`；均提供可编辑工作台与「在 Chrome 打开原版」。
+4. **数据安全优先**：任何可能覆盖云端内容的操作都有保护（确认、冲突弹窗、安全追加、草稿）。
+5. **全球市场就绪**：`auto` / `zh-CN` / `en`，跨 macOS / Windows / Linux / Web / Mobile。
+
+## 5. 核心用户旅程
 
 ```mermaid
 flowchart LR
-    A["点击右侧 + -> Google Docs<br/>或 /gdocs"] --> B{"检查本地认证态<br/>(含 .signed-out 持久化)"}
-    B -- "未登录 / 已退出" --> C["页面 1：Google 身份认证页<br/>OAuth 2.0 一键回环 / 远程粘贴兜底<br/>+ Service Account 快捷入口"]
-    C -- "认证通过" --> D["页面 2：Material 3 Google Drive<br/>搜索 / 5大视图 / 分页排序 / 批量多选<br/>拖拽上传 / 共享权限 / 移动与副本"]
-    B -- "已登录（永久免重登）" --> D
-    D -- "打开 Docs / .md" --> E1["A4 白纸画布 + 样式写回 / 安全追加<br/>查找替换 / 大纲 / 版本历史 / 互动评论"]
-    D -- "打开 Sheets" --> E2["绿色电子表格网格 + fx 公式栏<br/>Tab CRUD / CSV导入导出 / 键盘导航"]
-    D -- "打开 Slides" --> E3["琥珀黄 16:9 缩略图胶片栏<br/>16:9 主舞台 / 备注写回 / 删页排序"]
-    D -- "打开 PDF / 图片 / 文本" --> E4["面板内只读安全预览<br/>PDF Blob / 图片缩放 / 版本历史 / 下载"]
-    E1 & E2 & E3 & E4 -- "← 返回 Drive（未保存保护）" --> D
+    A["点击右侧 + → Google Docs 或 /gdocs"] --> B{"检查本地认证态"}
+    B -- "未登录 / 已退出" --> C["Google 身份认证页"]
+    C -- "认证通过" --> D["Material 3 Google Drive"]
+    B -- "已登录" --> D
+    D -- "打开 Docs / .md" --> E1["A4 画布编辑器"]
+    D -- "打开 Sheets" --> E2["绿色网格编辑器"]
+    D -- "打开 Slides" --> E3["16:9 幻灯片工作台"]
+    D -- "打开 PDF / 图片 / 文本" --> E4["只读安全预览"]
+    E1 & E2 & E3 & E4 -- "返回 Drive（未保存保护）" --> D
 ```
 
----
+| 步骤 | 用户动作 | 系统行为 |
+| :--- | :--- | :--- |
+| 1 | 点击右侧 `+` → Google Docs，或输入 `/gdocs` | 检查本地凭据与 `.signed-out` 标记 |
+| 2 | 未登录则点击「登录」 | 启动回环服务，打开系统浏览器授权，5 分钟超时自动释放端口 |
+| 3 | 在 Drive 中搜索、筛选、多选、拖拽上传 | 分页加载、偏好持久化 |
+| 4 | 打开文件 | 按 MIME 路由到对应编辑器或预览 |
+| 5 | 编辑并 `Cmd/Ctrl+S` 保存 | 写回云端；冲突 / 富文本则弹窗保护 |
+| 6 | 返回 Drive | 有未保存修改则二次确认（可「保存并离开」） |
 
-## 3. 功能需求清单（v0.0.6 全量实现）
+## 6. 功能需求清单（v0.0.6）
 
 | 编号 | 模块 | 功能说明 | 状态 |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | 登录认证 | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语「✓ 登录成功」与失败回调页，首次无配置提供 3 步极简引导与 GCP 直达链接；支持远程服务端手动粘贴回调 URL 与可选固定端口 SSH 转发。 | ✅ 已完成 |
-| **FR-02** | 会话、自愈与体检 | Refresh Token 落盘（`0600`），OAuth 优先级高于 Service Account；退出态 `.signed-out` 持久化防重启复登；遇到 `invalid_grant` 自动清理失效 Token；内置 Drive/Docs/Sheets/Slides 四大 API 一键体检与 GCP 开启直达链接。 | ✅ 已完成 |
-| **FR-03** | Google Drive | Material 3 浅灰蓝壳层 `#F8FAFD` + 纯白圆角画布 `#FFFFFF` + 官方矢量 SVG 图标；支持 5 大视图、面包屑钻取、全文搜索、全类型文件可见与筛选、视图/排序偏好持久化与分页加载更多、多选批量操作（移动/加星/移入回收站/还原/永久删除）、Web 拖拽与文件选择上传（10 MB）、移动到目录、创建副本、共享权限管理、复制链接、新建/重命名/星标/回收站/还原/永久删除（二次确认）。 | ✅ 已完成 |
-| **FR-04** | Word & MD 编辑器 | `#F9FBFD` 画布 + 居中 A4 白纸阴影卡片 + `#EDF2FA` 圆角排版工具栏 + Markdown 样式写回 + 富文本防误覆盖保护与无损「安全追加」 + 乐观锁冲突解决 + `Cmd/Ctrl+F` 查找替换与标题大纲（TOC）跳转 + 版本历史弹窗 + Paseo Tab 脏状态 & 7 天本地草稿自动恢复 + 评论抽屉完整读写 + 多格式导出（PDF/DOCX/MD）+ 共享弹窗 + 4 种视图模式 + 一键「复制给 Agent」。 | ✅ 已完成 |
-| **FR-05** | Excel 编辑器 | Google Sheets 绿色 `#0F9D58` 电子表格网格编辑器（`A/B/C` 列头、行号、`fx` 公式栏、行列增删、工作表 Tab 新建/重命名/删除末页保护、CSV/TSV 粘贴导入与 CSV 导出、Web 端 `Tab`/`Enter` 键盘网格导航、Sheets API v4 原地写回、多格式导出 XLSX/CSV/PDF、版本历史、统一 `Cmd/Ctrl+S` 与「保存并离开」）。 | ✅ 已完成 |
-| **FR-06** | PPT 编辑器 | Google Slides 琥珀黄 `#F4B400` 幻灯片工作台：左侧 16:9 缩略图胶片栏 + 中央 16:9 演示舞台 + 可编辑演讲者备注写回 + 放映预览模式 + 新建/保存/删除（末页保护）/上下调整页序 + 导出 PDF/PPTX + 版本历史 + 统一 `Cmd/Ctrl+S` 与「保存并离开」。 | ✅ 已完成 |
-| **FR-07** | 文件安全预览与下载 | 面板内只读预览 PDF（Web Blob URL iframe）、图片（仅 `<img>` 防 SVG 脚本，支持适应窗口与缩放）及纯文本/代码文件，支持版本历史查看、原文件一键下载与超限（10 MB）元信息保护。 | ✅ 已完成 |
-| **FR-08** | AI Agent 工具 | 交互式 Paseo Agent 自动挂载 12 个工具：`google_docs_list`、`google_docs_read`、`google_docs_save`、`google_docs_append`、`google_docs_create`、`google_docs_comments`、`google_docs_comment_add`、`google_docs_revisions`、`google_sheets_save`、`google_slides_save`、`google_slides_add`、`google_drive_share`（可在设置页开关）。 | ✅ 已完成 |
-| **FR-09** | 全链路双语 | 全量中英双语（`auto` / `zh-CN` / `en`），前后端统一 `[GDOCS_ERR:<CODE>|<JSON>]` 错误码协议本地化渲染，服务端零硬编码中文报错。 | ✅ 已完成 |
+| **FR-01** | 登录认证 | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语成功/失败回调页；首次无配置提供 3 步引导与 GCP 直达链接；支持远程服务端手动粘贴回调 URL 与可选固定端口（配合 SSH 转发）。 | ✅ |
+| **FR-02** | 会话、自愈与体检 | Refresh Token 以 `0600` 落盘；OAuth 优先于 Service Account；退出态 `.signed-out` 持久化防重启复登；`invalid_grant` 自动清理失效 Token；Drive / Docs / Sheets / Slides 四大 API 并行体检并给出 GCP 开启链接。 | ✅ |
+| **FR-03** | Google Drive | 5 大视图、面包屑、全文搜索、全类型筛选、排序与视图偏好持久化、分页「加载更多」；多选批量（移动 / 加星 / 回收站 / 还原 / 永久删除）；Web 拖拽与选择上传（≤10 MB）；移动、创建副本、共享权限、复制链接、新建、重命名、星标、永久删除二次确认。 | ✅ |
+| **FR-04** | Word & MD 编辑器 | A4 白纸画布；Markdown 样式写回；富文本防误覆盖与「安全追加」；乐观锁冲突解决；`Cmd/Ctrl+F` 查找替换；标题大纲跳转；版本历史；Tab 脏状态与 7 天本地草稿恢复；评论抽屉读写；PDF / DOCX / MD 导出；共享弹窗；4 种视图模式；「复制给 Agent」。 | ✅ |
+| **FR-05** | Excel 编辑器 | 绿色网格、`fx` 公式栏、行列增删、工作表 Tab 新建 / 重命名 / 删除（末页保护）、CSV/TSV 粘贴导入与 CSV 导出、键盘导航、Sheets API v4 原地写回、XLSX/CSV/PDF 导出、版本历史、`Cmd/Ctrl+S` 与「保存并离开」。 | ✅ |
+| **FR-06** | PPT 编辑器 | 16:9 缩略图胶片栏与演示舞台；演讲者备注编辑写回；放映预览；新建 / 保存 / 删除（末页保护）/ 上下调序；PDF/PPTX 导出；版本历史；`Cmd/Ctrl+S` 与「保存并离开」。 | ✅ |
+| **FR-07** | 安全预览与下载 | 只读预览 PDF（Blob URL iframe）、图片（仅 `<img>`，防 SVG 脚本，适应/缩放）、文本/代码；版本历史；原文件下载；超限元信息保护。 | ✅ |
+| **FR-08** | AI Agent 工具 | 自动挂载 12 个工具（见 §7），可在设置页开关。 | ✅ |
+| **FR-09** | 全链路双语 | `auto` / `zh-CN` / `en`；前后端统一 `[GDOCS_ERR:<CODE>|<JSON>]` 错误码协议；服务端零硬编码中文报错。 | ✅ |
 
----
+## 7. Agent 工具清单
 
-## 4. 非功能与安全要求
-- **零外部运行时依赖**：纯 Node.js（`node:http` / `node:https` / `node:crypto`），原生兼容 `HTTP_PROXY` / `HTTPS_PROXY` 鉴权代理。
-- **凭据安全**：所有密钥与 Token 仅以 `0600` 权限落盘于宿主机 `~/.config/google-docs-mcp/`，严禁进入 Git 仓库或同步明文。
-- **质量门禁**：`npm run typecheck` 0 报错，Vitest 单元测试 100% 通过。
+| 工具 | 用途 |
+| :--- | :--- |
+| `google_docs_list` | 列出 / 搜索 Drive 文件 |
+| `google_docs_read` | 读取文档为文本 / Markdown |
+| `google_docs_save` | 全量保存（含样式写回，受乐观锁与富文本保护约束） |
+| `google_docs_append` | 在文末无损追加 Markdown |
+| `google_docs_create` | 新建文档 |
+| `google_docs_comments` | 读取评论 |
+| `google_docs_comment_add` | 新建评论 / 回复 / 解决 / 重开 |
+| `google_docs_revisions` | 查看版本历史（最新在前，单页最多 100 条） |
+| `google_sheets_save` | 写回表格 |
+| `google_slides_save` | 写回幻灯片文字与备注 |
+| `google_slides_add` | 新增幻灯片 |
+| `google_drive_share` | 管理共享权限 |
+
+## 8. 关键限制与约束
+
+| 项目 | 限制 |
+| :--- | :--- |
+| 上传 / 导出 / 图片与 PDF 预览 | ≤ 10 MB |
+| 文本 / 代码预览 | ≤ 512 KB |
+| Drive 列表分页 | 默认 80 条 / 页，最大 100 |
+| 本地草稿 | 每 800 ms 自动备份，保留 7 天 |
+| OAuth 回环授权 | 5 分钟超时，超时或完成即释放端口 |
+| 配额 | Service Account 默认无个人存储配额，新建文件需写入共享文件夹 |
+| OAuth 范围 | `drive`、`documents`、`spreadsheets`、`presentations`、`userinfo.email` |
+
+## 9. 非功能与安全要求
+- **零外部运行时依赖**：纯 Node.js（`node:http` / `node:https` / `node:crypto`），兼容 `HTTP_PROXY` / `HTTPS_PROXY` 鉴权代理。
+- **凭据安全**：密钥与 Token 仅以 `0600` 权限落盘于 `~/.config/google-docs-mcp/`，严禁进入 Git 仓库。
+- **XSS 与链接安全**：回调页全量转义；Markdown 链接仅放行 `http/https/mailto`；图片预览隔离 SVG 脚本。
+- **性能**：Drive 分页加载；大文件前后端双阶段体积校验。
+- **可靠性**：`invalid_grant` 自愈；保存失败保留本地草稿。
+- **质量门禁**：`npm run typecheck` 0 报错；Vitest 14 个测试集 / 132 条用例全部通过。
+
+## 10. 风险与应对
+
+| 风险 | 影响 | 应对 |
+| :--- | :--- | :--- |
+| `drive` 为全量范围，权限较大 | 用户顾虑、Google 应用审核 | 个人 OAuth 客户端使用「测试」状态；说明仅访问用户授权账号 |
+| 首次需自建 GCP OAuth 客户端 | 上手门槛 | 3 步引导 + 直达链接 + API 体检 |
+| 并发修改冲突 | 数据覆盖 | 乐观锁 + 冲突弹窗 + 安全追加 |
+| Agent 误改文档 | 数据损坏 | 富文本保护、版本历史回溯、设置页可关闭 Agent 工具 |
+| Google API 配额 / 网络 | 操作失败 | 错误码本地化提示、代理支持 |
+
+## 11. 验收标准
+1. 全新环境下，按引导可在 5 分钟内完成登录并看到 Drive 列表。
+2. 重启 Paseo 后无需重新登录；退出后重启仍为退出态。
+3. 四类编辑器均可保存写回；冲突与富文本场景有保护弹窗。
+4. 12 个 Agent 工具均可被交互式 Agent 调用；关闭开关后不再挂载。
+5. 中英文切换后无缺失文案或硬编码中文报错。
+6. 发布门禁见 [TEST_PLAN.md](./TEST_PLAN.md) 第三节。
+
+## 12. 版本规划（建议）
+| 版本 | 方向 |
+| :--- | :--- |
+| v0.0.6（当前） | 版本历史、查找替换与大纲、批量与拖拽上传、12 个 Agent 工具 |
+| 后续候选 | 版本还原、Sheets 公式与格式编辑、Slides 版式编辑、离线队列、`drive.file` 最小权限模式 |
