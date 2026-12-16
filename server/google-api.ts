@@ -1,8 +1,11 @@
+import { UPLOAD_MAX_BYTES } from "../shared/rpc";
 import type {
   CreatableFileKind,
   DocComment,
   DriveFile,
   DriveSection,
+  DriveSortBy,
+  DriveSortOrder,
   FileKind,
   PreviewKind,
   SheetTab,
@@ -33,9 +36,14 @@ import {
   inspectDocRichContent,
   type RawGoogleDoc,
 } from "./docs-parser";
-import { buildMarkdownToDocsRequests } from "./docs-markdown";
 import {
+  buildMarkdownToDocsAppendRequests,
+  buildMarkdownToDocsRequests,
+} from "./docs-markdown";
+import {
+  computeSlideInsertionIndex,
   createSlideTextBoxRequest,
+  extractSlideTextElements,
   extractSlidesEnableUrl,
   getShapeTextById,
   newSlideObjectId,
@@ -62,12 +70,13 @@ export type {
   RawDriveFile,
 } from "./drive-utils";
 export { extractPlainText, extractMarkdownFallback, inspectDocRichContent } from "./docs-parser";
-export { buildMarkdownToDocsRequests } from "./docs-markdown";
+export { buildMarkdownToDocsRequests, buildMarkdownToDocsAppendRequests } from "./docs-markdown";
 export type { RawGoogleDoc } from "./docs-parser";
-export { parsePresentationSlides } from "./slides-parser";
+export { computeSlideInsertionIndex, parsePresentationSlides } from "./slides-parser";
 export type { RawPresentation } from "./slides-parser";
 
 export const PREVIEW_IMAGE_PDF_MAX_BYTES = 10 * 1024 * 1024;
+export { UPLOAD_MAX_BYTES } from "../shared/rpc";
 export const PREVIEW_TEXT_MAX_BYTES = 512 * 1024;
 
 export function isReadableTextMime(mimeType: string): boolean {
@@ -214,6 +223,9 @@ export class GoogleDocsApi {
       | "other";
     section?: DriveSection;
     pageSize?: number;
+    sortBy?: DriveSortBy;
+    sortOrder?: DriveSortOrder;
+    pageToken?: string;
   }) {
     const authInfo = await this.auth.getAccessToken();
     const headers = { Authorization: `Bearer ${authInfo.accessToken}` };
@@ -222,8 +234,12 @@ export class GoogleDocsApi {
     const filterKind = input.fileKind ?? "all";
     const section: DriveSection = input.section ?? "my-drive";
     const isServiceAccount = authInfo.mode === "service_account";
+    const pageToken = (input.pageToken ?? "").trim();
 
-    const fetchRawFiles = async (built: BuiltDriveListQuery): Promise<RawDriveFile[]> => {
+    const fetchRawFiles = async (
+      built: BuiltDriveListQuery,
+      token?: string,
+    ): Promise<{ files: RawDriveFile[]; nextPageToken: string | null }> => {
       const params = new URLSearchParams({
         q: built.q,
         pageSize: String(built.pageSize),
@@ -232,12 +248,20 @@ export class GoogleDocsApi {
         includeItemsFromAllDrives: "true",
         fields: built.fields,
       });
+      if (token) params.set("pageToken", token);
       const resp = await httpRequest(`${DRIVE_API}/files?${params.toString()}`, { headers });
-      return (JSON.parse(resp.body.toString("utf8")) as { files?: RawDriveFile[] }).files ?? [];
+      const data = JSON.parse(resp.body.toString("utf8")) as {
+        files?: RawDriveFile[];
+        nextPageToken?: string;
+      };
+      return {
+        files: data.files ?? [],
+        nextPageToken: data.nextPageToken ?? null,
+      };
     };
 
     let omitRootParent = false;
-    let rawFiles = await fetchRawFiles(
+    let rawPage = await fetchRawFiles(
       buildDriveListQuery({
         section,
         folderId,
@@ -245,14 +269,24 @@ export class GoogleDocsApi {
         fileKind: filterKind,
         isServiceAccount,
         pageSize: input.pageSize,
+        sortBy: input.sortBy,
+        sortOrder: input.sortOrder,
       }),
+      pageToken || undefined,
     );
+    let rawFiles = rawPage.files;
 
     // OAuth personal accounts may have files outside the Drive root pseudo-parent
     // (e.g. only shared files). Fall back to all accessible non-trashed items.
-    if (section === "my-drive" && !folderId && !isServiceAccount && rawFiles.length === 0) {
+    if (
+      !pageToken &&
+      section === "my-drive" &&
+      !folderId &&
+      !isServiceAccount &&
+      rawFiles.length === 0
+    ) {
       omitRootParent = true;
-      rawFiles = await fetchRawFiles(
+      rawPage = await fetchRawFiles(
         buildDriveListQuery({
           section,
           folderId,
@@ -261,12 +295,17 @@ export class GoogleDocsApi {
           isServiceAccount,
           pageSize: input.pageSize,
           omitRootParent: true,
+          sortBy: input.sortBy,
+          sortOrder: input.sortOrder,
         }),
       );
+      rawFiles = rawPage.files;
     }
 
     let rawFolders: RawDriveFile[];
-    if (filterKind !== "all") {
+    if (pageToken) {
+      rawFolders = [];
+    } else if (filterKind !== "all") {
       const folderQuery = buildDriveListQuery({
         section,
         folderId,
@@ -275,8 +314,11 @@ export class GoogleDocsApi {
         isServiceAccount,
         pageSize: 50,
         omitRootParent,
+        sortBy: input.sortBy,
+        sortOrder: input.sortOrder,
       });
-      rawFolders = await fetchRawFiles(folderQuery);
+      const folderPage = await fetchRawFiles(folderQuery);
+      rawFolders = folderPage.files;
     } else {
       rawFolders = rawFiles.filter((file) => file.mimeType === FOLDER_MIME);
     }
@@ -289,7 +331,7 @@ export class GoogleDocsApi {
         return true;
       });
 
-    return { folders, files };
+    return { folders, files, nextPageToken: rawPage.nextPageToken };
   }
 
   async readDocument(rawDocId: string) {
@@ -750,6 +792,155 @@ export class GoogleDocsApi {
     };
   }
 
+  async appendDocument(input: {
+    documentId: string;
+    content: string;
+    expectedRevisionId?: string | null;
+  }) {
+    const headers = await this.authHeaders();
+    const documentId = extractDocumentId(input.documentId);
+    const meta = await this.getFileMetadata(documentId);
+    const rawKind = classifyFileKind(meta.mimeType ?? DOC_MIME, meta.name ?? "");
+    const fileKind: CreatableFileKind =
+      rawKind === "doc" ||
+      rawKind === "sheet" ||
+      rawKind === "slide" ||
+      rawKind === "markdown"
+        ? rawKind
+        : "doc";
+    const expectedRevisionId =
+      typeof input.expectedRevisionId === "string" && input.expectedRevisionId.length > 0
+        ? input.expectedRevisionId
+        : null;
+
+    if (fileKind === "markdown") {
+      if (expectedRevisionId) {
+        const currentRevision = meta.headRevisionId ?? meta.modifiedTime ?? null;
+        if (expectedRevisionId !== currentRevision) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+            actual: currentRevision ?? "",
+          });
+        }
+      }
+      const mediaParams = new URLSearchParams({ alt: "media", supportsAllDrives: "true" });
+      const existingResp = await httpRequest(
+        `${DRIVE_API}/files/${encodeURIComponent(documentId)}?${mediaParams.toString()}`,
+        { headers },
+      );
+      const existing = existingResp.body.toString("utf8");
+      const combined = existing
+        ? `${existing.replace(/\n+$/, "")}\n\n${input.content}`
+        : input.content;
+      const uploadParams = new URLSearchParams({
+        uploadType: "media",
+        supportsAllDrives: "true",
+        fields: "id,name,headRevisionId,modifiedTime",
+      });
+      const uploadResp = await httpRequest(
+        `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(documentId)}?${uploadParams.toString()}`,
+        {
+          method: "PATCH",
+          headers: { ...headers, "Content-Type": "text/markdown; charset=utf-8" },
+          body: combined,
+        },
+      );
+      let uploadedMeta: { headRevisionId?: string; modifiedTime?: string } = {};
+      try {
+        uploadedMeta = JSON.parse(uploadResp.body.toString("utf8")) as {
+          headRevisionId?: string;
+          modifiedTime?: string;
+        };
+      } catch {
+        uploadedMeta = {};
+      }
+      const revisionId =
+        uploadedMeta.headRevisionId ??
+        uploadedMeta.modifiedTime ??
+        new Date().toISOString();
+      return {
+        documentId,
+        title: meta.name ?? "Untitled.md",
+        fileKind: "markdown" as const,
+        revisionId,
+        charCount: input.content.length,
+        savedAt: new Date().toISOString(),
+      };
+    }
+
+    if (fileKind !== "doc") {
+      throw createCodedError("ERR_INLINE_SAVE_UNSUPPORTED", { kind: fileKind });
+    }
+
+    const docResp = await httpRequest(`${DOCS_API}/documents/${encodeURIComponent(documentId)}`, {
+      headers,
+    });
+    const doc = JSON.parse(docResp.body.toString("utf8")) as RawGoogleDoc;
+
+    if (expectedRevisionId && doc.revisionId !== expectedRevisionId) {
+      throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+        expected: expectedRevisionId,
+        actual: doc.revisionId ?? "",
+      });
+    }
+
+    const elements = doc.body?.content ?? [];
+    const endIndex = elements.length > 0 ? (elements[elements.length - 1]?.endIndex ?? 1) : 1;
+    const requests = buildMarkdownToDocsAppendRequests(input.content, endIndex);
+
+    let revisionId = doc.revisionId ?? null;
+    if (requests.length > 0) {
+      let updResp;
+      try {
+        updResp = await httpRequest(
+          `${DOCS_API}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json; charset=utf-8" },
+            body: JSON.stringify({
+              requests,
+              ...(expectedRevisionId
+                ? { writeControl: { requiredRevisionId: expectedRevisionId } }
+                : {}),
+            }),
+          },
+        );
+      } catch (error) {
+        const coded = parseCodedError(error);
+        if (coded?.code === "ERR_DOC_REVISION_CONFLICT") throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (expectedRevisionId && /requiredRevisionId/i.test(message)) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+          });
+        }
+        if (
+          expectedRevisionId &&
+          /Google API HTTP (400|412)/i.test(message) &&
+          /revision/i.test(message)
+        ) {
+          throw createCodedError("ERR_DOC_REVISION_CONFLICT", {
+            expected: expectedRevisionId,
+          });
+        }
+        throw error;
+      }
+      const upd = JSON.parse(updResp.body.toString("utf8")) as {
+        writeControl?: { requiredRevisionId?: string };
+      };
+      revisionId = upd.writeControl?.requiredRevisionId ?? revisionId;
+    }
+
+    return {
+      documentId,
+      title: doc.title ?? meta.name ?? "Untitled document",
+      fileKind: "doc" as const,
+      revisionId,
+      charCount: input.content.length,
+      savedAt: new Date().toISOString(),
+    };
+  }
+
   async saveSheet(input: {
     documentId: string;
     sheetTitle: string;
@@ -1069,11 +1260,109 @@ export class GoogleDocsApi {
     return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
   }
 
+  async uploadFile(input: {
+    name: string;
+    mimeType?: string;
+    base64Data: string;
+    parentId?: string;
+  }): Promise<DriveFile> {
+    try {
+      return await this.uploadFileInner(input);
+    } catch (error) {
+      throw friendlyDriveCreateError(error);
+    }
+  }
+
+  private async uploadFileInner(input: {
+    name: string;
+    mimeType?: string;
+    base64Data: string;
+    parentId?: string;
+  }): Promise<DriveFile> {
+    const name = input.name.trim();
+    if (!name) {
+      throw createCodedError("ERR_UPLOAD_NAME_REQUIRED");
+    }
+    const cleanBase64 = String(input.base64Data ?? "")
+      .replace(/^data:[^;]*;base64,/, "")
+      .replace(/\s+/g, "");
+    const buffer = Buffer.from(cleanBase64, "base64");
+    if (buffer.length > UPLOAD_MAX_BYTES) {
+      throw createCodedError("ERR_UPLOAD_TOO_LARGE");
+    }
+    const mimeType =
+      (input.mimeType ?? "").trim() || guessMimeFromName(name) || "application/octet-stream";
+    const meta: Record<string, unknown> = { name, mimeType };
+    const parentId = (input.parentId ?? "").trim();
+    if (parentId) meta.parents = [parentId];
+
+    const boundary = `paseo_upload_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const header = Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+        `${JSON.stringify(meta)}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Type: ${mimeType}\r\n\r\n`,
+      "utf8",
+    );
+    const footer = Buffer.from(`\r\n--${boundary}--`, "utf8");
+    const body = Buffer.concat([header, buffer, footer]);
+
+    const headers = await this.authHeaders({
+      "Content-Type": `multipart/related; boundary=${boundary}`,
+    });
+    const params = new URLSearchParams({
+      uploadType: "multipart",
+      supportsAllDrives: "true",
+      fields: DRIVE_FILE_FIELDS,
+    });
+    const resp = await httpRequest(`${DRIVE_UPLOAD_API}/files?${params.toString()}`, {
+      method: "POST",
+      headers,
+      body,
+    });
+    return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
+  }
+
+  async moveFile(input: { fileId: string; targetFolderId: string }): Promise<DriveFile> {
+    const fileId = input.fileId.trim();
+    if (!fileId) {
+      throw createCodedError("ERR_FILE_ID_REQUIRED");
+    }
+    const targetFolderId = input.targetFolderId.trim();
+    if (!targetFolderId || fileId === targetFolderId) {
+      throw createCodedError("ERR_MOVE_INVALID_TARGET");
+    }
+    const meta = await this.getFileMetadata(fileId);
+    const oldParents = (meta.parents ?? []).join(",");
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const params = new URLSearchParams({
+      addParents: targetFolderId,
+      supportsAllDrives: "true",
+      fields: DRIVE_FILE_FIELDS,
+    });
+    if (oldParents.length > 0) {
+      params.set("removeParents", oldParents);
+    }
+    const resp = await httpRequest(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params.toString()}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({}),
+      },
+    );
+    return normalizeDriveFile(JSON.parse(resp.body.toString("utf8")) as RawDriveFile);
+  }
+
   async saveSlide(input: {
     documentId: string;
     slideId: string;
     title: string;
     body: string;
+    speakerNotes?: string;
     docTitle?: string;
   }) {
     const headers = await this.authHeaders({
@@ -1147,6 +1436,31 @@ export class GoogleDocsApi {
       requests.push({
         insertText: { objectId: newBodyId, insertionIndex: 0, text: input.body },
       });
+    }
+
+    const notesObjectId = parsedSlide?.notesObjectId ?? null;
+    if (input.speakerNotes !== undefined && notesObjectId) {
+      const notesPage = slide.slideProperties?.notesPage;
+      const notesElement = (notesPage?.pageElements ?? []).find(
+        (item) => item.objectId === notesObjectId,
+      );
+      const currentNotes = extractSlideTextElements(
+        notesElement?.shape?.text?.textElements ?? [],
+      ).replace(/\r\n/g, "\n");
+      if (currentNotes.length > 0) {
+        requests.push({
+          deleteText: { objectId: notesObjectId, textRange: { type: "ALL" } },
+        });
+      }
+      if (input.speakerNotes.length > 0) {
+        requests.push({
+          insertText: {
+            objectId: notesObjectId,
+            insertionIndex: 0,
+            text: input.speakerNotes,
+          },
+        });
+      }
     }
 
     if (requests.length > 0) {
@@ -1239,6 +1553,81 @@ export class GoogleDocsApi {
       // Best-effort page count; slide creation already succeeded.
     }
     return { documentId, slideId, pageCount };
+  }
+
+  async deleteSlide(input: { documentId: string; slideId: string }) {
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const rawResp = await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}`, {
+      headers,
+    });
+    const presentation = JSON.parse(rawResp.body.toString("utf8")) as RawPresentation;
+    const slides = presentation.slides ?? [];
+    const target = slides.find((item) => item.objectId === input.slideId);
+    if (!target) {
+      throw createCodedError("ERR_SLIDE_NOT_FOUND");
+    }
+    if (slides.length <= 1) {
+      throw createCodedError("ERR_SLIDE_DELETE_LAST");
+    }
+    await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}:batchUpdate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        requests: [{ deleteObject: { objectId: input.slideId } }],
+      }),
+    });
+    return {
+      documentId,
+      slideId: input.slideId,
+      pageCount: slides.length - 1,
+      deletedAt: new Date().toISOString(),
+    };
+  }
+
+  async reorderSlide(input: {
+    documentId: string;
+    slideId: string;
+    fromIndex: number;
+    toIndex: number;
+  }) {
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const rawResp = await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}`, {
+      headers,
+    });
+    const presentation = JSON.parse(rawResp.body.toString("utf8")) as RawPresentation;
+    const slides = presentation.slides ?? [];
+    const target = slides.find((item) => item.objectId === input.slideId);
+    if (!target) {
+      throw createCodedError("ERR_SLIDE_NOT_FOUND");
+    }
+    const insertionIndex = computeSlideInsertionIndex(input.fromIndex, input.toIndex);
+    await httpRequest(`${SLIDES_API}/${encodeURIComponent(documentId)}:batchUpdate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        requests: [
+          {
+            updateSlidesPosition: {
+              slideObjectIds: [input.slideId],
+              insertionIndex,
+            },
+          },
+        ],
+      }),
+    });
+    return {
+      documentId,
+      slideId: input.slideId,
+      fromIndex: input.fromIndex,
+      toIndex: input.toIndex,
+      savedAt: new Date().toISOString(),
+    };
   }
 
   async previewFile(rawDocId: string) {
@@ -1368,5 +1757,117 @@ export class GoogleDocsApi {
     }));
 
     return { documentId, comments };
+  }
+  async createComment(input: {
+    documentId: string;
+    content: string;
+    quotedText?: string;
+  }): Promise<DocComment> {
+    const content = String(input.content ?? "");
+    if (!content.trim()) {
+      throw createCodedError("ERR_COMMENT_CONTENT_REQUIRED");
+    }
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const body: Record<string, unknown> = { content };
+    const quotedText = (input.quotedText ?? "").trim();
+    if (quotedText) {
+      body.quotedFileContent = { value: quotedText };
+    }
+    const params = new URLSearchParams({
+      fields:
+        "id,author(displayName,emailAddress),content,createdTime,resolved,quotedFileContent(value),replies(author(displayName),content,createdTime)",
+    });
+    const resp = await httpRequest(
+      `${DRIVE_API}/files/${encodeURIComponent(documentId)}/comments?${params.toString()}`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+    );
+    const raw = JSON.parse(resp.body.toString("utf8")) as {
+      id?: string;
+      author?: { displayName?: string; emailAddress?: string };
+      content?: string;
+      createdTime?: string;
+      resolved?: boolean;
+      quotedFileContent?: { value?: string };
+      replies?: Array<{
+        author?: { displayName?: string; emailAddress?: string };
+        content?: string;
+        createdTime?: string;
+      }>;
+    };
+    return {
+      id: raw.id ?? "",
+      author: raw.author?.displayName ?? raw.author?.emailAddress ?? "Unknown",
+      content: raw.content ?? "",
+      quotedText: raw.quotedFileContent?.value ?? null,
+      resolved: Boolean(raw.resolved),
+      createdTime: raw.createdTime ?? null,
+      replies: (raw.replies ?? []).map((r) => ({
+        author: r.author?.displayName ?? r.author?.emailAddress ?? "Unknown",
+        content: r.content ?? "",
+        createdTime: r.createdTime ?? null,
+      })),
+    };
+  }
+
+  async replyComment(input: {
+    documentId: string;
+    commentId: string;
+    content?: string;
+    action?: "resolve" | "reopen";
+  }): Promise<{
+    id: string;
+    author: string;
+    content: string;
+    createdTime: string | null;
+    action: string | null;
+  }> {
+    const commentId = String(input.commentId ?? "").trim();
+    if (!commentId) {
+      throw createCodedError("ERR_COMMENT_ID_REQUIRED");
+    }
+    const content = String(input.content ?? "");
+    const action = input.action;
+    if (!action && !content.trim()) {
+      throw createCodedError("ERR_COMMENT_CONTENT_REQUIRED");
+    }
+    const headers = await this.authHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    const documentId = extractDocumentId(input.documentId);
+    const body: Record<string, unknown> = {};
+    if (action) body.action = action;
+    if (content.trim()) body.content = content;
+    const params = new URLSearchParams({
+      fields: "id,author(displayName,emailAddress),content,createdTime,action",
+    });
+    const resp = await httpRequest(
+      `${DRIVE_API}/files/${encodeURIComponent(documentId)}/comments/${encodeURIComponent(commentId)}/replies?${params.toString()}`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+    );
+    const raw = JSON.parse(resp.body.toString("utf8")) as {
+      id?: string;
+      author?: { displayName?: string; emailAddress?: string };
+      content?: string;
+      createdTime?: string;
+      action?: string;
+    };
+    return {
+      id: raw.id ?? "",
+      author: raw.author?.displayName ?? raw.author?.emailAddress ?? "Unknown",
+      content: raw.content ?? "",
+      createdTime: raw.createdTime ?? null,
+      action: raw.action ?? null,
+    };
   }
 }

@@ -23,6 +23,54 @@ export async function openExternal(url: string): Promise<void> {
   await Linking.openURL(url);
 }
 
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  const globals = globalThis as unknown as {
+    navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } };
+    document?: {
+      createElement(tag: string): {
+        value?: string;
+        style?: Record<string, string>;
+        setAttribute?(name: string, value: string): void;
+        select?(): void;
+      };
+      body?: { appendChild(node: unknown): void; removeChild(node: unknown): void };
+      execCommand?: (command: string) => boolean;
+    };
+  };
+  try {
+    const clipboard = globals.navigator?.clipboard;
+    if (clipboard && typeof clipboard.writeText === "function") {
+      await clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy DOM copy path.
+  }
+  if (Platform.OS !== "web") return false;
+  try {
+    const doc = globals.document;
+    if (!doc || typeof doc.createElement !== "function" || typeof doc.execCommand !== "function") {
+      return false;
+    }
+    const el = doc.createElement("textarea");
+    el.value = text;
+    el.setAttribute?.("readonly", "");
+    if (el.style) {
+      el.style.position = "fixed";
+      el.style.left = "-9999px";
+      el.style.opacity = "0";
+    }
+    doc.body?.appendChild(el);
+    el.select?.();
+    const ok = Boolean(doc.execCommand("copy"));
+    doc.body?.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function GoogleNativeIframe({
   url,
   title,

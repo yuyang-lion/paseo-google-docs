@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildMarkdownToDocsRequests } from "../server/docs-markdown";
+import {
+  buildMarkdownToDocsAppendRequests,
+  buildMarkdownToDocsRequests,
+} from "../server/docs-markdown";
 import { inspectDocRichContent, type RawGoogleDoc } from "../server/docs-parser";
 
 type Req = Record<string, unknown>;
@@ -286,5 +289,125 @@ describe("inspectDocRichContent", () => {
     const summary = inspectDocRichContent(mapOnly);
     expect(summary.imageCount).toBe(2);
     expect(summary.hasRichElements).toBe(true);
+  });
+});
+
+describe("buildMarkdownToDocsAppendRequests", () => {
+  it("returns [] for empty markdown and delegates to buildMarkdownToDocsRequests for empty docs", () => {
+    expect(buildMarkdownToDocsAppendRequests("", 20)).toEqual([]);
+    expect(buildMarkdownToDocsAppendRequests("", 1)).toEqual([]);
+
+    const emptyDoc = buildMarkdownToDocsAppendRequests("# Hi", 2);
+    expect(emptyDoc).toEqual(buildMarkdownToDocsRequests("# Hi", 1));
+    expect(JSON.stringify(emptyDoc)).not.toContain("deleteContentRange");
+    expect(emptyDoc[0]).toEqual({
+      insertText: { location: { index: 1 }, text: "Hi" },
+    });
+  });
+
+  it("appends with a leading newline at existingEndIndex - 1 and never emits deleteContentRange", () => {
+    const existingEndIndex = 10;
+    const markdown = "# Head\n\n- item\n**bold** [link](https://example.com)";
+    const requests = buildMarkdownToDocsAppendRequests(markdown, existingEndIndex);
+
+    expect(JSON.stringify(requests)).not.toContain("deleteContentRange");
+    expect(requests[0]).toEqual({
+      insertText: {
+        location: { index: existingEndIndex - 1 },
+        text: "\nHead\n\nitem\nbold link",
+      },
+    });
+
+    // Every range starts at or after the existing document end.
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) {
+        value.forEach(visit);
+        return;
+      }
+      const obj = value as Record<string, unknown>;
+      if (typeof obj.startIndex === "number" && typeof obj.endIndex === "number") {
+        expect(obj.startIndex).toBeGreaterThanOrEqual(existingEndIndex);
+        expect(obj.endIndex).toBeGreaterThan(obj.startIndex);
+      }
+      Object.values(obj).forEach(visit);
+    };
+    visit(requests);
+
+    const heading = requests.find(
+      (req) =>
+        "updateParagraphStyle" in req &&
+        (req.updateParagraphStyle as { paragraphStyle?: { namedStyleType?: string } })
+          .paragraphStyle?.namedStyleType === "HEADING_1",
+    ) as
+      | {
+          updateParagraphStyle: {
+            range: { startIndex: number; endIndex: number };
+          };
+        }
+      | undefined;
+    expect(heading?.updateParagraphStyle.range).toEqual({
+      startIndex: 10,
+      endIndex: 15,
+    });
+
+    const link = requests.find(
+      (req) =>
+        "updateTextStyle" in req &&
+        Boolean(
+          (req.updateTextStyle as { textStyle?: { link?: { url?: string } } }).textStyle?.link
+            ?.url,
+        ),
+    ) as
+      | {
+          updateTextStyle: {
+            range: { startIndex: number; endIndex: number };
+            textStyle: { link: { url: string } };
+          };
+        }
+      | undefined;
+    expect(link?.updateTextStyle.textStyle.link.url).toBe("https://example.com");
+    expect(link?.updateTextStyle.range).toEqual({ startIndex: 26, endIndex: 30 });
+
+    const bullet = requests.find((req) => "createParagraphBullets" in req) as
+      | {
+          createParagraphBullets: {
+            range: { startIndex: number; endIndex: number };
+            bulletPreset: string;
+          };
+        }
+      | undefined;
+    expect(bullet?.createParagraphBullets.range).toEqual({
+      startIndex: 16,
+      endIndex: 21,
+    });
+  });
+
+  it("uses the same inline/block styling logic as full writes and filters unsafe links", () => {
+    const requests = buildMarkdownToDocsAppendRequests(
+      "## Title\n> quote\n`code` [bad](javascript:alert(1))",
+      7,
+    );
+    expect(JSON.stringify(requests)).not.toContain("javascript:");
+    const insert = requests[0] as { insertText: { location: { index: number }; text: string } };
+    expect(insert.insertText.location.index).toBe(6);
+    expect(insert.insertText.text).toBe("\nTitle\nquote\ncode bad");
+    const namedStyles = requests
+      .map(
+        (req) =>
+          (req.updateParagraphStyle as { paragraphStyle?: { namedStyleType?: string } } | undefined)
+            ?.paragraphStyle?.namedStyleType,
+      )
+      .filter(Boolean);
+    expect(namedStyles).toContain("HEADING_2");
+    expect(namedStyles).toContain("NORMAL_TEXT");
+    const mono = findTextStyle(
+      requests,
+      (style) =>
+        (style.weightedFontFamily as { fontFamily?: string } | undefined)?.fontFamily ===
+        "Roboto Mono",
+    );
+    expect(mono).toBeTruthy();
+    assertAllRangeIndicesValid(requests);
   });
 });

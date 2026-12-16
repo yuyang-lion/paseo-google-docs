@@ -26,7 +26,13 @@ export type GDocsErrorCode =
   | "ERR_API_DISABLED"
   | "ERR_FOLDER_NAME_REQUIRED"
   | "ERR_FILE_ID_REQUIRED"
-  | "ERR_RENAME_NAME_REQUIRED";
+  | "ERR_RENAME_NAME_REQUIRED"
+  | "ERR_COMMENT_CONTENT_REQUIRED"
+  | "ERR_COMMENT_ID_REQUIRED"
+  | "ERR_UPLOAD_TOO_LARGE"
+  | "ERR_UPLOAD_NAME_REQUIRED"
+  | "ERR_MOVE_INVALID_TARGET"
+  | "ERR_SLIDE_DELETE_LAST";
 
 export type GDocsErrorParams = Record<string, string | number | boolean | null>;
 
@@ -80,6 +86,12 @@ export const GDOCS_ERROR_FALLBACKS: Record<GDocsErrorCode, string> = {
   ERR_FOLDER_NAME_REQUIRED: "Folder name is required.",
   ERR_FILE_ID_REQUIRED: "fileId is required.",
   ERR_RENAME_NAME_REQUIRED: "New file name is required for rename.",
+  ERR_COMMENT_CONTENT_REQUIRED: "Comment content is required.",
+  ERR_COMMENT_ID_REQUIRED: "commentId is required.",
+  ERR_UPLOAD_TOO_LARGE: "File is too large to upload (maximum 10 MB).",
+  ERR_UPLOAD_NAME_REQUIRED: "File name is required for upload.",
+  ERR_MOVE_INVALID_TARGET: "Cannot move a file or folder into itself.",
+  ERR_SLIDE_DELETE_LAST: "A presentation must keep at least one slide.",
 };
 
 const CODED_ERROR_PATTERN = /^\[GDOCS_ERR:([A-Z0-9_]+)(?:\|([^\]]*))?\]\s*([\s\S]*)$/;

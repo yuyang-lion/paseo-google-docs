@@ -42,6 +42,7 @@ export function DriveSidebar({
   createDocPending,
   onCreateDoc,
   onOpenNewFolder,
+  onUploadFile,
   storageUsage,
   storageLimit,
 }: {
@@ -55,6 +56,7 @@ export function DriveSidebar({
   createDocPending: boolean;
   onCreateDoc(item: { id: CreatableFileKind; defaultTitle: string }): void;
   onOpenNewFolder(): void;
+  onUploadFile?(): void;
   storageUsage: number | null;
   storageLimit: number | null;
 }) {
@@ -168,6 +170,29 @@ export function DriveSidebar({
               <GoogleFileIcon kind="folder" size={18} dark={g.isDark} />
               <Text style={{ fontSize: 13, color: g.textPrimary }}>{t.browserNewFolder}</Text>
             </Pressable>
+            {onUploadFile ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setCreateMenuOpen(false);
+                  onUploadFile();
+                }}
+                style={{
+                  height: 38,
+                  paddingHorizontal: 14,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                }}
+              >
+                <Text style={{ width: 18, textAlign: "center", fontSize: 16, color: g.textSecondary }}>
+                  ⇧
+                </Text>
+                <Text style={{ fontSize: 13, color: g.textPrimary }}>
+                  {t.browserUploadFile}
+                </Text>
+              </Pressable>
+            ) : null}
             <View
               style={{
                 height: 1,

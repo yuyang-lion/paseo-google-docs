@@ -2,7 +2,7 @@
 
 ## 1. Product Goal & Current Release
 - **Repository**: `https://github.com/yuyang-lion/paseo-google-docs`
-- **Current Release**: **`v0.0.3`** (P0 Production Hardening: Docs Markdown Styled Write-back & Rich-Content Guard + Optimistic Locking, Unsaved-Change Protection & Auto-Drafts, Full Drive File Visibility & In-Panel Preview, 4-API Health Check Diagnostics, Unified Bilingual Error i18n)
+- **Current Release**: **`v0.0.4`** (Collaboration Loop & Deep AI Synergy: Lossless Docs Markdown Append, Full Interactive Drive Comments CRUD, Drive Pagination/Sorting/10 MB Binary Upload/Move-to-Folder/Copy-Link, Unified Editor Save-and-Leave & Cmd/Ctrl+S, Slides Speaker Notes/Delete/Reorder, 10 Built-in Agent Tools & One-Click "Copy for Agent")
 - **Target Marketplace**: `plugins.paseo.sh` (Paseo `>=0.21.3`)
 
 ## 2. Finalized Architecture Decisions (Route A — Google RFC 8252 Compliant)
@@ -14,11 +14,11 @@
    - `client/use-google-auth-flow.ts`: Single React hook shared by `GoogleAuthGate` and `GoogleDocsSettingsScreen`.
 3. **Modular Codebase Structure**:
    - **Shared**: `shared/rpc.ts`, `shared/settings.ts`, `shared/errors.ts` (`[GDOCS_ERR:<CODE>|<JSON>]` unified bilingual error protocol).
-   - **Backend (Pure Node.js, zero runtime npm deps)**: `http-client.ts` (CONNECT proxy + `throwOnHttpError`), `oauth-loopback.ts`, `google-auth.ts`, `drive-utils.ts` (full-type classification), `docs-parser.ts` (`inspectDocRichContent`), `docs-markdown.ts` (Markdown → Docs `batchUpdate` AST), `slides-parser.ts`, `health-check.ts` (4-API parallel probe), `google-api.ts`, `agent-tools.ts` (6 interactive Agent tools).
-   - **Frontend (Google Material 3 + EN/zh-CN i18n)**: `google-drive-panel.tsx` (`tab.setModified`), `google-auth-gate.tsx`, `google-drive-browser.tsx` (`drive-header.tsx`, `drive-sidebar.tsx`, `drive-file-views.tsx`, `drive-modals.tsx`), `google-doc-editor-view.tsx` (`doc-format.ts`, `markdown-preview.tsx`, `draft-storage.ts`, `sheet-editor.tsx`, `slide-editor.tsx`), `file-preview-view.tsx` (PDF/Image/Text inline preview), `error-i18n.ts`, `google-icons.tsx`, `google-theme.ts`, `i18n.ts`, `settings-screen.tsx` (API Health Check card).
+   - **Backend (Pure Node.js, zero runtime npm deps)**: `http-client.ts` (CONNECT proxy + `throwOnHttpError`), `oauth-loopback.ts`, `google-auth.ts`, `drive-utils.ts` (full-type classification, sorting, pagination), `docs-parser.ts` (`inspectDocRichContent`), `docs-markdown.ts` (Markdown → Docs `batchUpdate` replace & lossless append AST), `slides-parser.ts` (`notesObjectId`, `computeSlideInsertionIndex`), `health-check.ts` (4-API parallel probe), `google-api.ts` (comments CRUD, binary upload, move, Slides CRUD), `agent-tools.ts` (10 interactive Agent tools).
+   - **Frontend (Google Material 3 + EN/zh-CN i18n)**: `google-drive-panel.tsx` (`tab.setModified`), `google-auth-gate.tsx`, `google-drive-browser.tsx` (`drive-header.tsx`, `drive-sidebar.tsx`, `drive-file-views.tsx`, `drive-modals.tsx` incl. `MoveFileModal`), `google-doc-editor-view.tsx` (`doc-format.ts`, `markdown-preview.tsx`, `draft-storage.ts`, `sheet-editor.tsx`, `slide-editor.tsx` with unified save handler, comments composer/reply/resolve, safe append modal, Copy for Agent), `file-preview-view.tsx` (PDF/Image/Text inline preview), `error-i18n.ts`, `google-icons.tsx`, `google-theme.ts`, `i18n.ts`, `settings-screen.tsx` (API Health Check card).
 4. **Quality & Verification**:
    - `npm run typecheck`: 0 errors.
-   - `npm test`: 10 Vitest suites, 72 tests passing.
+   - `npm test`: 12 Vitest suites, 101 tests passing.
    - Local Paseo plugin running from `/root/paseo-google-docs` (`paseo plugin reload google-docs`).
 
 ## 3. Team Roles

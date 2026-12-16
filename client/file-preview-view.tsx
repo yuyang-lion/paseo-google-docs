@@ -1,4 +1,5 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createElement, useEffect, useMemo, useState, type ReactElement } from "react";
 import {
@@ -16,7 +17,7 @@ import { formatServerError } from "./error-i18n";
 import { GoogleFileIcon } from "./google-icons";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
-import { isWebPlatform, openExternal } from "./web";
+import { copyToClipboard, isWebPlatform, openExternal } from "./web";
 
 const domEl = createElement as unknown as (
   tag: string,
@@ -63,6 +64,7 @@ export function FilePreviewView({
   onBack(): void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
+  const toast = useToast();
   const { width } = useWindowDimensions();
   const compact = width < 760 || Boolean(layout?.compact);
   const settingsState = useSettings(pluginSettings);
@@ -151,6 +153,18 @@ export function FilePreviewView({
     alignItems: "center" as const,
     justifyContent: "center" as const,
   };
+
+  async function handleCopyForAgent() {
+    const title = data?.title || file.name;
+    const kind = data?.fileKind ?? file.fileKind;
+    const reference = `[Google Drive] ${title} (${kind})\nID: ${data?.documentId ?? file.id}\nURL: ${openUrl}`;
+    const ok = await copyToClipboard(reference);
+    if (ok) {
+      toast.show(t.copyForAgentSuccess, { variant: "success" });
+    } else {
+      toast.error(t.copyForAgentFailed);
+    }
+  }
 
   const openButton = (
     <Pressable
@@ -480,6 +494,15 @@ export function FilePreviewView({
         <Text style={{ fontSize: 11.5, color: g.textSecondary }}>
           {formatBytes(data?.size ?? file.size)}
         </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void handleCopyForAgent()}
+          style={headerBtnStyle}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {t.copyForAgent}
+          </Text>
+        </Pressable>
         {openButton}
       </View>
       {renderBody()}

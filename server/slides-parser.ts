@@ -23,6 +23,7 @@ export interface RawSlidesPage {
   pageElements?: RawSlidesPageElement[];
   slideProperties?: {
     notesPage?: {
+      notesProperties?: { speakerNotesObjectId?: string };
       pageElements?: RawSlidesPageElement[];
     };
   };
@@ -86,10 +87,20 @@ export function parsePresentationSlides(rawPresentation: RawPresentation): Slide
       bodyShapes[0] ??
       null;
 
-    const notesElements = slide.slideProperties?.notesPage?.pageElements ?? [];
+    const notesPage = slide.slideProperties?.notesPage;
+    const notesElements = notesPage?.pageElements ?? [];
     const speakerNotes = normalizeSlideText(
       notesElements.map((element) => slideElementText(element)).join("\n"),
     );
+    const notesBodyPlaceholder = notesElements.find(
+      (element) =>
+        Boolean(element.objectId) &&
+        slidePlaceholderType(element.shape) === "BODY",
+    );
+    const notesObjectId =
+      notesPage?.notesProperties?.speakerNotesObjectId ??
+      notesBodyPlaceholder?.objectId ??
+      null;
 
     return {
       slideId: slide.objectId ?? `slide-${index + 1}`,
@@ -102,6 +113,7 @@ export function parsePresentationSlides(rawPresentation: RawPresentation): Slide
       speakerNotes,
       titleObjectId: titleShape?.objectId ?? null,
       bodyObjectId: bodyShape?.objectId ?? null,
+      ...(notesObjectId ? { notesObjectId } : {}),
     };
   });
 }
@@ -161,4 +173,11 @@ export function createSlideTextBoxRequest(
 
 export function newSlideObjectId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function computeSlideInsertionIndex(fromIndex: number, toIndex: number): number {
+  if (toIndex > fromIndex) {
+    return toIndex + 1;
+  }
+  return Math.max(0, toIndex);
 }

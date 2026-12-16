@@ -319,3 +319,39 @@ describe("parsePresentationSlides", () => {
     });
   });
 });
+
+describe("buildDriveListQuery sorting and pagination fields", () => {
+  it("maps sortBy and sortOrder to Drive orderBy clauses (size -> quotaBytesUsed)", () => {
+    expect(buildDriveListQuery({ sortBy: "name", sortOrder: "asc" }).orderBy).toBe("folder,name");
+    expect(buildDriveListQuery({ sortBy: "name", sortOrder: "desc" }).orderBy).toBe(
+      "folder,name desc",
+    );
+    expect(buildDriveListQuery({ sortBy: "size" }).orderBy).toBe(
+      "folder,quotaBytesUsed desc",
+    );
+    expect(buildDriveListQuery({ sortBy: "size", sortOrder: "asc" }).orderBy).toBe(
+      "folder,quotaBytesUsed",
+    );
+    expect(buildDriveListQuery({ sortBy: "modifiedTime", sortOrder: "asc" }).orderBy).toBe(
+      "folder,modifiedTime",
+    );
+    expect(buildDriveListQuery({ sortBy: "modifiedTime" }).orderBy).toBe(
+      "folder,modifiedTime desc",
+    );
+  });
+
+  it("respects explicit user sorting on the recent view while keeping default recent ordering", () => {
+    expect(buildDriveListQuery({ section: "recent" }).orderBy).toBe(
+      "viewedByMeTime desc, modifiedTime desc",
+    );
+    expect(
+      buildDriveListQuery({ section: "recent", sortBy: "name", sortOrder: "asc" }).orderBy,
+    ).toBe("folder,name");
+  });
+
+  it("requests nextPageToken and files in the list fields", () => {
+    const built = buildDriveListQuery();
+    expect(built.fields.startsWith("nextPageToken,files(")).toBe(true);
+    expect(built.fields).toContain(DRIVE_FILE_FIELDS);
+  });
+});

@@ -1,18 +1,23 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, useWindowDimensions } from "react-native";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createElement, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import {
   createDocRpc,
   createFolderRpc,
   driveAboutRpc,
   fileActionRpc,
   listFilesRpc,
+  moveFileRpc,
   signOutRpc,
+  uploadFileRpc,
+  UPLOAD_MAX_BYTES,
   type CreatableFileKind,
   type DriveFile,
   type DriveSection,
+  type DriveSortBy,
+  type DriveSortOrder,
 } from "../shared/rpc";
 import { hasErrorCode } from "../shared/errors";
 import { pluginSettings } from "../shared/settings";
@@ -23,14 +28,53 @@ import {
   type DriveFilterKind,
 } from "./drive-file-views";
 import { DriveHeader } from "./drive-header";
-import { NewFolderModal, RenameModal } from "./drive-modals";
+import { MoveFileModal, NewFolderModal, RenameModal } from "./drive-modals";
 import { DriveSidebar } from "./drive-sidebar";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
-import { openExternal } from "./web";
+import { copyToClipboard, openExternal } from "./web";
+
+const domEl = createElement as unknown as (
+  tag: string,
+  props: Record<string, unknown>,
+  ...children: unknown[]
+) => ReactElement;
 
 function driveBg(g: ReturnType<typeof getGooglePalette>): string {
   return g.isDark ? "#1B1C1E" : "#F8FAFD";
+}
+
+function readFileAsBase64(file: {
+  arrayBuffer?: () => Promise<ArrayBuffer>;
+}): Promise<string | null> {
+  return new Promise((resolve) => {
+    const Reader = (
+      globalThis as unknown as {
+        FileReader?: new () => {
+          result?: string | ArrayBuffer | null;
+          onload: (() => void) | null;
+          onerror: (() => void) | null;
+          readAsDataURL(input: unknown): void;
+        };
+      }
+    ).FileReader;
+    if (!Reader) {
+      resolve(null);
+      return;
+    }
+    try {
+      const reader = new Reader();
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 function mimeForKind(kind: CreatableFileKind): string {
@@ -75,6 +119,8 @@ export function GoogleDriveBrowser({
   const createDoc = useRpc(createDocRpc);
   const createFolder = useRpc(createFolderRpc);
   const fileAction = useRpc(fileActionRpc);
+  const uploadFile = useRpc(uploadFileRpc);
+  const moveFile = useRpc(moveFileRpc);
   const signOut = useRpc(signOutRpc);
 
   const [section, setSection] = useState<DriveSection>("my-drive");
@@ -89,6 +135,10 @@ export function GoogleDriveBrowser({
   const [newFolderName, setNewFolderName] = useState("");
   const [renameFile, setRenameFile] = useState<DriveFile | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [moveFileTarget, setMoveFileTarget] = useState<DriveFile | null>(null);
+  const [sortBy, setSortBy] = useState<DriveSortBy>("modifiedTime");
+  const [sortOrder, setSortOrder] = useState<DriveSortOrder>("desc");
+  const fileInputRef = useRef<{ click?: () => void } | null>(null);
   const appliedDefaultFolderRef = useRef("");
 
   useEffect(() => {
@@ -110,15 +160,29 @@ export function GoogleDriveBrowser({
   const targetFolderId =
     currentFolderId || (section === "my-drive" ? defaultFolderId : "") || undefined;
 
-  const filesQuery = useQuery({
-    queryKey: ["paseo-gdocs", "files", section, currentFolderId, debouncedSearch, filterKind],
-    queryFn: () =>
+  const filesQuery = useInfiniteQuery({
+    queryKey: [
+      "paseo-gdocs",
+      "files",
+      section,
+      currentFolderId,
+      debouncedSearch,
+      filterKind,
+      sortBy,
+      sortOrder,
+    ],
+    queryFn: ({ pageParam }) =>
       listFiles({
         section,
         folderId: currentFolderId || undefined,
         query: debouncedSearch || undefined,
         fileKind: filterKind,
+        sortBy,
+        sortOrder,
+        pageToken: pageParam || undefined,
       }),
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextPageToken ?? undefined,
   });
 
   const aboutQuery = useQuery({
@@ -225,6 +289,38 @@ export function GoogleDriveBrowser({
     },
   });
 
+  const uploadFileMutation = useMutation({
+    mutationFn: (input: {
+      name: string;
+      mimeType?: string;
+      base64Data: string;
+      parentId?: string;
+    }) => uploadFile(input),
+    onSuccess: async () => {
+      toast.show(t.browserUploadSuccess, { variant: "success" });
+      await refreshAll();
+    },
+    onError: (err) => {
+      if (hasErrorCode(err, "ERR_UPLOAD_TOO_LARGE")) {
+        toast.error(t.browserUploadTooLarge);
+        return;
+      }
+      toast.error(formatServerError(err, t, t.browserUploadFailed));
+    },
+  });
+
+  const moveFileMutation = useMutation({
+    mutationFn: (input: { fileId: string; targetFolderId: string }) => moveFile(input),
+    onSuccess: async () => {
+      setMoveFileTarget(null);
+      toast.show(t.browserMoveSuccess, { variant: "success" });
+      await refreshAll();
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.browserMoveFailed));
+    },
+  });
+
   const signOutMutation = useMutation({
     mutationFn: () => signOut({}),
     onSuccess: async () => {
@@ -255,6 +351,50 @@ export function GoogleDriveBrowser({
     }
   }
 
+  async function handleCopyLink(file: DriveFile) {
+    const ok = await copyToClipboard(file.webViewLink);
+    if (ok) {
+      toast.show(t.browserLinkCopied, { variant: "success" });
+    } else {
+      toast.error(t.browserCopyLinkFailed);
+    }
+  }
+
+  function triggerUpload() {
+    fileInputRef.current?.click?.();
+  }
+
+  async function handleFileInputChange(event: unknown) {
+    const target = (event as {
+      target?: { files?: ArrayLike<unknown>; value?: string };
+    } | null)?.target;
+    const files = target?.files;
+    const picked = files && files.length > 0 ? files[0] : undefined;
+    if (target) target.value = "";
+    if (!picked) return;
+    const pickedFile = picked as {
+      name?: string;
+      type?: string;
+      size?: number;
+      arrayBuffer?: () => Promise<ArrayBuffer>;
+    };
+    if (Number(pickedFile.size ?? 0) > UPLOAD_MAX_BYTES) {
+      toast.error(t.browserUploadTooLarge);
+      return;
+    }
+    const base64 = await readFileAsBase64(pickedFile);
+    if (!base64) {
+      toast.error(t.browserUploadFailed);
+      return;
+    }
+    uploadFileMutation.mutate({
+      name: String(pickedFile.name ?? "file"),
+      mimeType: pickedFile.type ? String(pickedFile.type) : undefined,
+      base64Data: base64,
+      parentId: targetFolderId,
+    });
+  }
+
   const handlers: DriveFileActionHandlers = {
     onOpenItem: (file) => {
       if (file.isFolder) {
@@ -278,6 +418,8 @@ export function GoogleDriveBrowser({
     },
     onTrash: (file) => fileActionMutation.mutate({ fileId: file.id, action: "trash" }),
     onRestore: (file) => fileActionMutation.mutate({ fileId: file.id, action: "restore" }),
+    onMove: (file) => setMoveFileTarget(file),
+    onCopyLink: (file) => void handleCopyLink(file),
   };
 
   function submitRename() {
@@ -291,9 +433,16 @@ export function GoogleDriveBrowser({
     });
   }
 
-  const files = filesQuery.data?.files ?? [];
-  const folders = filesQuery.data?.folders ?? [];
-  const items = [...folders, ...files];
+  const pages = filesQuery.data?.pages ?? [];
+  const folders = pages[0]?.folders ?? [];
+  const files = pages.flatMap((page) => page.files);
+  const hasNextPage = Boolean(filesQuery.hasNextPage);
+  const loadingMore = filesQuery.isFetchingNextPage;
+  const loadMore = () => {
+    if (filesQuery.hasNextPage && !filesQuery.isFetchingNextPage) {
+      void filesQuery.fetchNextPage();
+    }
+  };
   const identityLabel = identity || t.browserGoogleUser;
   const about = aboutQuery.data;
   const storageUsage = about?.storageUsage ?? null;
@@ -316,6 +465,8 @@ export function GoogleDriveBrowser({
         onToggleUserMenu={() => setUserMenuOpen((value) => !value)}
         onOpenSettings={onOpenSettings}
         onOpenHealthCheck={onOpenHealthCheck}
+        onUploadFile={Platform.OS === "web" ? triggerUpload : undefined}
+        uploadPending={uploadFileMutation.isPending}
         signOutPending={signOutMutation.isPending}
         onSignOut={() => signOutMutation.mutate()}
       />
@@ -351,6 +502,7 @@ export function GoogleDriveBrowser({
             setNewFolderName("");
             setNewFolderOpen(true);
           }}
+          onUploadFile={Platform.OS === "web" ? triggerUpload : undefined}
           storageUsage={storageUsage}
           storageLimit={storageLimit}
         />
@@ -380,6 +532,13 @@ export function GoogleDriveBrowser({
           folders={folders}
           files={files}
           handlers={handlers}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortByChange={setSortBy}
+          onSortOrderChange={setSortOrder}
+          hasNextPage={hasNextPage}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
         />
       </View>
 
@@ -410,6 +569,26 @@ export function GoogleDriveBrowser({
         }}
         onConfirm={submitRename}
       />
+
+      <MoveFileModal
+        file={moveFileTarget}
+        g={g}
+        t={t}
+        onCancel={() => setMoveFileTarget(null)}
+        onConfirm={(targetFolderId) => {
+          if (!moveFileTarget) return;
+          moveFileMutation.mutate({ fileId: moveFileTarget.id, targetFolderId });
+        }}
+      />
+
+      {Platform.OS === "web"
+        ? domEl("input", {
+            ref: fileInputRef,
+            type: "file",
+            style: { display: "none" },
+            onChange: (event: unknown) => void handleFileInputChange(event),
+          })
+        : null}
     </View>
   );
 }

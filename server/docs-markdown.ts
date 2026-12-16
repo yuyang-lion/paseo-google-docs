@@ -275,39 +275,17 @@ function pushUpdateParagraphStyle(
   });
 }
 
-export function buildMarkdownToDocsRequests(
-  markdown: string,
-  existingEndIndex: number,
+function buildStyledRequests(
+  parsedLines: ParsedLine[],
+  cursorStart: number,
 ): Array<Record<string, unknown>> {
-  const requests: Array<Record<string, unknown>> = [];
-  if (existingEndIndex > 2) {
-    const endIndex = existingEndIndex - 1;
-    if (validRange(1, endIndex)) {
-      requests.push({
-        deleteContentRange: {
-          range: { startIndex: 1, endIndex },
-        },
-      });
-    }
-  }
-
-  const normalized = String(markdown ?? "");
-  if (normalized.length === 0) {
-    return requests;
-  }
-
-  const parsedLines = parseLines(normalized);
-  if (parsedLines.length === 0) {
-    return requests;
-  }
-
   interface StyledLine extends ParsedLine {
     startIndex: number;
     textEndIndex: number;
     endIndex: number;
   }
 
-  let cursor = 1;
+  let cursor = cursorStart;
   const styledLines: StyledLine[] = [];
   for (const line of parsedLines) {
     const startIndex = cursor;
@@ -316,17 +294,8 @@ export function buildMarkdownToDocsRequests(
     styledLines.push({ ...line, startIndex, textEndIndex, endIndex });
     cursor = endIndex;
   }
-  const fullText = parsedLines.map((line) => line.text).join("\n");
 
-  if (fullText.length > 0) {
-    requests.push({
-      insertText: {
-        location: { index: 1 },
-        text: fullText,
-      },
-    });
-  }
-
+  const requests: Array<Record<string, unknown>> = [];
   const bulletRequests: Array<Record<string, unknown>> = [];
 
   for (const line of styledLines) {
@@ -447,5 +416,74 @@ export function buildMarkdownToDocsRequests(
   }
 
   requests.push(...bulletRequests);
+  return requests;
+}
+
+export function buildMarkdownToDocsRequests(
+  markdown: string,
+  existingEndIndex: number,
+): Array<Record<string, unknown>> {
+  const requests: Array<Record<string, unknown>> = [];
+  if (existingEndIndex > 2) {
+    const endIndex = existingEndIndex - 1;
+    if (validRange(1, endIndex)) {
+      requests.push({
+        deleteContentRange: {
+          range: { startIndex: 1, endIndex },
+        },
+      });
+    }
+  }
+
+  const normalized = String(markdown ?? "");
+  if (normalized.length === 0) {
+    return requests;
+  }
+
+  const parsedLines = parseLines(normalized);
+  if (parsedLines.length === 0) {
+    return requests;
+  }
+
+  const fullText = parsedLines.map((line) => line.text).join("\n");
+  if (fullText.length > 0) {
+    requests.push({
+      insertText: {
+        location: { index: 1 },
+        text: fullText,
+      },
+    });
+  }
+
+  requests.push(...buildStyledRequests(parsedLines, 1));
+  return requests;
+}
+
+export function buildMarkdownToDocsAppendRequests(
+  markdown: string,
+  existingEndIndex: number,
+): Array<Record<string, unknown>> {
+  const normalized = String(markdown ?? "");
+  if (normalized.length === 0) {
+    return [];
+  }
+  if (existingEndIndex <= 2) {
+    return buildMarkdownToDocsRequests(normalized, 1);
+  }
+
+  const parsedLines = parseLines(normalized);
+  if (parsedLines.length === 0) {
+    return [];
+  }
+
+  const fullText = parsedLines.map((line) => line.text).join("\n");
+  const requests: Array<Record<string, unknown>> = [];
+  requests.push({
+    insertText: {
+      location: { index: existingEndIndex - 1 },
+      text: `\n${fullText}`,
+    },
+  });
+  requests.push(...buildStyledRequests(parsedLines, existingEndIndex));
   return requests;
 }

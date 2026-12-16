@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import type { DriveFile, DriveSection } from "../shared/rpc";
+import type {
+  DriveFile,
+  DriveSection,
+  DriveSortBy,
+  DriveSortOrder,
+} from "../shared/rpc";
 import { GoogleFileIcon, GoogleNavIcon } from "./google-icons";
 import type { GooglePalette } from "./google-theme";
 import type { Strings } from "./i18n";
@@ -52,6 +57,8 @@ export interface DriveFileActionHandlers {
   onSetStar(file: DriveFile, starred: boolean): void;
   onTrash(file: DriveFile): void;
   onRestore(file: DriveFile): void;
+  onMove(file: DriveFile): void;
+  onCopyLink(file: DriveFile): void;
 }
 
 function ownerInitial(file: DriveFile, g: GooglePalette, t: Strings): string {
@@ -147,6 +154,32 @@ function MenuActions({
         accessibilityRole="button"
         onPress={() => {
           onClose();
+          handlers.onCopyLink(file);
+        }}
+        style={actionStyle}
+      >
+        <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+          {t.browserMenuCopyLink}
+        </Text>
+      </Pressable>
+      {section !== "trash" ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            onClose();
+            handlers.onMove(file);
+          }}
+          style={actionStyle}
+        >
+          <Text style={{ fontSize: 12.5, color: g.textPrimary }}>
+            {t.browserMenuMoveTo}
+          </Text>
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          onClose();
           handlers.onRename(file);
         }}
         style={actionStyle}
@@ -211,6 +244,9 @@ export function DriveListView({
   files,
   section,
   handlers,
+  hasNextPage,
+  loadingMore,
+  onLoadMore,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -219,6 +255,9 @@ export function DriveListView({
   files: DriveFile[];
   section: DriveSection;
   handlers: DriveFileActionHandlers;
+  hasNextPage?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?(): void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -392,6 +431,30 @@ export function DriveListView({
             </View>
           );
         })}
+        {hasNextPage ? (
+          <View style={{ alignItems: "center", paddingTop: 16 }}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={Boolean(loadingMore)}
+              onPress={onLoadMore}
+              style={{
+                height: 34,
+                paddingHorizontal: 16,
+                borderRadius: 17,
+                borderWidth: 1,
+                borderColor: g.border,
+                backgroundColor: g.paperBg,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: loadingMore ? 0.5 : 1,
+              }}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: "500", color: g.textPrimary }}>
+                {loadingMore ? t.browserLoadingMore : t.browserLoadMore}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -405,6 +468,9 @@ export function DriveGridView({
   files,
   section,
   handlers,
+  hasNextPage,
+  loadingMore,
+  onLoadMore,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -413,6 +479,9 @@ export function DriveGridView({
   files: DriveFile[];
   section: DriveSection;
   handlers: DriveFileActionHandlers;
+  hasNextPage?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?(): void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -581,6 +650,30 @@ export function DriveGridView({
           );
         })}
       </View>
+      {hasNextPage ? (
+        <View style={{ alignItems: "center", paddingTop: 16 }}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={Boolean(loadingMore)}
+            onPress={onLoadMore}
+            style={{
+              height: 34,
+              paddingHorizontal: 16,
+              borderRadius: 17,
+              borderWidth: 1,
+              borderColor: g.border,
+              backgroundColor: g.paperBg,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: loadingMore ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "500", color: g.textPrimary }}>
+              {loadingMore ? t.browserLoadingMore : t.browserLoadMore}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
@@ -608,6 +701,10 @@ export function DriveContentToolbar({
   onViewModeChange,
   filterKind,
   onFilterChange,
+  sortBy,
+  sortOrder,
+  onSortByChange,
+  onSortOrderChange,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -621,6 +718,10 @@ export function DriveContentToolbar({
   onViewModeChange(mode: "list" | "grid"): void;
   filterKind: DriveFilterKind;
   onFilterChange(kind: DriveFilterKind): void;
+  sortBy: DriveSortBy;
+  sortOrder: DriveSortOrder;
+  onSortByChange(sortBy: DriveSortBy): void;
+  onSortOrderChange(sortOrder: DriveSortOrder): void;
 }) {
   const filterItems: Array<{ id: DriveFilterKind; label: string }> = [
     { id: "all", label: t.filterAll },
@@ -795,6 +896,78 @@ export function DriveContentToolbar({
           );
         })}
       </View>
+
+      <View
+        style={{
+          paddingHorizontal: 18,
+          paddingBottom: 12,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        <Text style={{ fontSize: 12, color: g.textSecondary }}>
+          {t.browserSortLabel}:
+        </Text>
+        {(
+          [
+            { id: "modifiedTime" as const, label: t.browserSortModified },
+            { id: "name" as const, label: t.browserSortName },
+            { id: "size" as const, label: t.browserSortSize },
+          ]
+        ).map((item) => {
+          const active = sortBy === item.id;
+          const activeBg = g.isDark ? g.docsBlueContainer : "#C2E7FF";
+          const activeText = g.isDark ? g.docsBlueOnContainer : "#001D35";
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              onPress={() => onSortByChange(item.id)}
+              style={{
+                height: 26,
+                paddingHorizontal: 10,
+                borderRadius: 13,
+                borderWidth: active ? 0 : 1,
+                borderColor: g.border,
+                backgroundColor: active ? activeBg : "transparent",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: active ? "600" : "400",
+                  color: active ? activeText : g.textSecondary,
+                }}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={sortOrder === "asc" ? t.browserSortAsc : t.browserSortDesc}
+          onPress={() => onSortOrderChange(sortOrder === "asc" ? "desc" : "asc")}
+          style={{
+            height: 26,
+            paddingHorizontal: 10,
+            borderRadius: 13,
+            borderWidth: 1,
+            borderColor: g.border,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+            {sortOrder === "asc" ? "↑" : "↓"}{" "}
+            {sortOrder === "asc" ? t.browserSortAsc : t.browserSortDesc}
+          </Text>
+        </Pressable>
+      </View>
     </>
   );
 }
@@ -897,6 +1070,13 @@ export function DriveContentArea({
   folders,
   files,
   handlers,
+  sortBy,
+  sortOrder,
+  onSortByChange,
+  onSortOrderChange,
+  hasNextPage,
+  loadingMore,
+  onLoadMore,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -918,6 +1098,13 @@ export function DriveContentArea({
   folders: DriveFile[];
   files: DriveFile[];
   handlers: DriveFileActionHandlers;
+  sortBy: DriveSortBy;
+  sortOrder: DriveSortOrder;
+  onSortByChange(sortBy: DriveSortBy): void;
+  onSortOrderChange(sortOrder: DriveSortOrder): void;
+  hasNextPage: boolean;
+  loadingMore: boolean;
+  onLoadMore(): void;
 }) {
   const hasItems = folders.length > 0 || files.length > 0;
   return (
@@ -946,6 +1133,10 @@ export function DriveContentArea({
         onViewModeChange={onViewModeChange}
         filterKind={filterKind}
         onFilterChange={onFilterChange}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortByChange={onSortByChange}
+        onSortOrderChange={onSortOrderChange}
       />
       {isLoading ? (
         <DriveContentState g={g} t={t} kind="loading" />
@@ -968,6 +1159,9 @@ export function DriveContentArea({
           files={files}
           section={section}
           handlers={handlers}
+          hasNextPage={hasNextPage}
+          loadingMore={loadingMore}
+          onLoadMore={onLoadMore}
         />
       ) : (
         <DriveGridView
@@ -978,6 +1172,9 @@ export function DriveContentArea({
           files={files}
           section={section}
           handlers={handlers}
+          hasNextPage={hasNextPage}
+          loadingMore={loadingMore}
+          onLoadMore={onLoadMore}
         />
       )}
     </View>

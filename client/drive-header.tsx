@@ -29,6 +29,8 @@ export function DriveHeader({
   onToggleUserMenu,
   onOpenSettings,
   onOpenHealthCheck,
+  onUploadFile,
+  uploadPending,
   signOutPending,
   onSignOut,
 }: {
@@ -43,6 +45,8 @@ export function DriveHeader({
   onToggleUserMenu(): void;
   onOpenSettings?: () => void;
   onOpenHealthCheck?: () => void;
+  onUploadFile?: () => void;
+  uploadPending?: boolean;
   signOutPending: boolean;
   onSignOut(): void;
 }) {
@@ -129,6 +133,29 @@ export function DriveHeader({
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          {onUploadFile ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.browserUploadFile}
+              disabled={Boolean(uploadPending)}
+              onPress={onUploadFile}
+              style={{
+                height: 30,
+                paddingHorizontal: compact ? 8 : 10,
+                borderRadius: 15,
+                borderWidth: 1,
+                borderColor: g.border,
+                backgroundColor: g.headerBg,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: uploadPending ? 0.5 : 1,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: "500", color: g.textPrimary }}>
+                {uploadPending ? t.browserUploadingFile : compact ? "⇧" : t.browserUploadFile}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.browserRefresh}

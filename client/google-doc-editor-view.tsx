@@ -1,12 +1,17 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import {
   addSlideRpc,
+  appendDocRpc,
   commentsRpc,
+  createCommentRpc,
+  deleteSlideRpc,
   readDocRpc,
+  reorderSlideRpc,
+  replyCommentRpc,
   saveDocRpc,
   saveSheetRpc,
   saveSlideRpc,
@@ -29,7 +34,7 @@ import { getStrings, resolveLocale } from "./i18n";
 import { MarkdownPreview } from "./markdown-preview";
 import { GoogleSheetEditor } from "./sheet-editor";
 import { SlideEditor } from "./slide-editor";
-import { GoogleNativeIframe, openExternal } from "./web";
+import { GoogleNativeIframe, copyToClipboard, openExternal } from "./web";
 
 declare const window:
   | {
@@ -101,7 +106,12 @@ export function GoogleDocEditorView({
   const saveSheet = useRpc(saveSheetRpc);
   const saveSlide = useRpc(saveSlideRpc);
   const addSlide = useRpc(addSlideRpc);
+  const deleteSlide = useRpc(deleteSlideRpc);
+  const reorderSlide = useRpc(reorderSlideRpc);
+  const appendDoc = useRpc(appendDocRpc);
   const getComments = useRpc(commentsRpc);
+  const createComment = useRpc(createCommentRpc);
+  const replyComment = useRpc(replyCommentRpc);
 
   const [titleDraft, setTitleDraft] = useState(file.name);
   const [titleFocused, setTitleFocused] = useState(false);
@@ -117,12 +127,31 @@ export function GoogleDocEditorView({
   const [conflictOpen, setConflictOpen] = useState(false);
   const [viewMode, setViewMode] = useState<PaperViewMode>("paper");
   const [showComments, setShowComments] = useState(false);
+  const [newCommentText, setNewCommentText] = useState("");
+  const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [appendOpen, setAppendOpen] = useState(false);
+  const [appendText, setAppendText] = useState("");
   const loadedKeyRef = useRef<string | null>(null);
   const onTitleChangeRef = useRef(onTitleChange);
   onTitleChangeRef.current = onTitleChange;
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   const handleSaveRef = useRef<() => void>(() => {});
+  const sheetSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const slideSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const registerSheetSaveHandler = useCallback(
+    (fn: (() => Promise<boolean>) | null) => {
+      sheetSaveRef.current = fn;
+    },
+    [],
+  );
+  const registerSlideSaveHandler = useCallback(
+    (fn: (() => Promise<boolean>) | null) => {
+      slideSaveRef.current = fn;
+    },
+    [],
+  );
   const leaveAfterSaveRef = useRef(false);
   const lastSaveForceRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -304,6 +333,7 @@ export function GoogleDocEditorView({
       slideId: string;
       title: string;
       body: string;
+      speakerNotes?: string;
       docTitle?: string;
     }) => saveSlide(input),
     onSuccess: async (res) => {
@@ -333,6 +363,111 @@ export function GoogleDocEditorView({
     },
   });
 
+  const deleteSlideMutation = useMutation({
+    mutationFn: (input: { slideId: string }) =>
+      deleteSlide({ documentId: file.id, slideId: input.slideId }),
+    onSuccess: async () => {
+      toast.show(t.slideDeleteSuccess, { variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "read", file.id] });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.slideDeleteFailed));
+    },
+  });
+
+  const reorderSlideMutation = useMutation({
+    mutationFn: (input: { slideId: string; fromIndex: number; toIndex: number }) =>
+      reorderSlide({ documentId: file.id, ...input }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "read", file.id] });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.slideReorderFailed));
+    },
+  });
+
+  const appendDocMutation = useMutation({
+    mutationFn: (content: string) =>
+      appendDoc({ documentId: file.id, content, expectedRevisionId: revisionId }),
+    onSuccess: async (res) => {
+      if (res.revisionId !== undefined) setRevisionId(res.revisionId);
+      setAppendOpen(false);
+      setAppendText("");
+      toast.show(t.editorAppendSuccess, { variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "read", file.id] });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs", "files"] });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.editorAppendFailed));
+    },
+  });
+
+  const createCommentMutation = useMutation({
+    mutationFn: (input: { content: string; quotedText?: string }) =>
+      createComment({
+        documentId: file.id,
+        content: input.content,
+        quotedText: input.quotedText,
+      }),
+    onSuccess: async () => {
+      setNewCommentText("");
+      toast.show(t.editorCommentPostSuccess, { variant: "success" });
+      await queryClient.invalidateQueries({
+        queryKey: ["paseo-gdocs", "comments", file.id],
+      });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.editorCommentActionFailed));
+    },
+  });
+
+  const replyCommentMutation = useMutation({
+    mutationFn: (input: {
+      commentId: string;
+      content?: string;
+      action?: "resolve" | "reopen";
+    }) =>
+      replyComment({
+        documentId: file.id,
+        commentId: input.commentId,
+        content: input.content,
+        action: input.action,
+      }),
+    onSuccess: async (_res, variables) => {
+      if (variables.action === "resolve") {
+        toast.show(t.editorCommentResolveSuccess, { variant: "success" });
+      } else if (variables.action === "reopen") {
+        toast.show(t.editorCommentReopenSuccess, { variant: "success" });
+      } else {
+        toast.show(t.editorCommentReplySuccess, { variant: "success" });
+      }
+      if (!variables.action) {
+        setReplyDrafts((prev) => ({ ...prev, [variables.commentId]: "" }));
+        setReplyOpenId(null);
+      }
+      await queryClient.invalidateQueries({
+        queryKey: ["paseo-gdocs", "comments", file.id],
+      });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.editorCommentActionFailed));
+    },
+  });
+
+  async function handleCopyForAgent() {
+    const title = titleDraft.trim() || data?.title || file.name;
+    const kind = data?.fileKind ?? file.fileKind;
+    const reference = `[Google Drive] ${title} (${kind})\nID: ${data?.documentId ?? file.id}\nURL: ${externalUrl}`;
+    const ok = await copyToClipboard(reference);
+    if (ok) {
+      toast.show(t.copyForAgentSuccess, { variant: "success" });
+    } else {
+      toast.error(t.copyForAgentFailed);
+    }
+  }
+
   function performSave(opts?: { forceOverwriteRich?: boolean; ignoreRevision?: boolean }) {
     if (!data || !isInlineEditable) return;
     if (!opts?.forceOverwriteRich && data.richSummary?.hasRichElements) {
@@ -345,6 +480,14 @@ export function GoogleDocEditorView({
   handleSaveRef.current = () => {
     if (isInlineEditable && !saveDocMutation.isPending) {
       performSave();
+      return;
+    }
+    if (isSheet && sheetSaveRef.current && !saveSheetMutation.isPending) {
+      void sheetSaveRef.current();
+      return;
+    }
+    if (isSlide && slideSaveRef.current && !saveSlideMutation.isPending) {
+      void slideSaveRef.current();
     }
   };
 
@@ -437,14 +580,27 @@ export function GoogleDocEditorView({
     onBack();
   }
 
-  function handleSaveAndLeave() {
-    if (!isInlineEditable) {
+  async function handleSaveAndLeave() {
+    if (isInlineEditable) {
+      leaveAfterSaveRef.current = true;
+      setLeaveConfirmOpen(false);
+      performSave();
+      return;
+    }
+    const saveHandler = isSheet
+      ? sheetSaveRef.current
+      : isSlide
+        ? slideSaveRef.current
+        : null;
+    if (!saveHandler) {
       toast.show(t.editorLeaveSaveUnavailable, { variant: "info" });
       return;
     }
-    leaveAfterSaveRef.current = true;
     setLeaveConfirmOpen(false);
-    performSave();
+    const ok = await saveHandler();
+    if (ok) {
+      onBack();
+    }
   }
 
   function handleDiscardAndLeave() {
@@ -680,6 +836,16 @@ export function GoogleDocEditorView({
 
         <Pressable
           accessibilityRole="button"
+          onPress={() => void handleCopyForAgent()}
+          style={headerBtnStyle}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+            {t.copyForAgent}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
           onPress={() => void openExternal(externalUrl)}
           style={headerBtnStyle}
         >
@@ -802,6 +968,7 @@ export function GoogleDocEditorView({
                   slideId: input.slideId,
                   title: input.title,
                   body: input.body,
+                  speakerNotes: input.speakerNotes,
                   docTitle: titleDraft.trim() || undefined,
                 })
               }
@@ -812,7 +979,10 @@ export function GoogleDocEditorView({
                   body: input.body,
                 })
               }
+              onDeleteSlide={(input) => deleteSlideMutation.mutateAsync(input)}
+              onReorderSlide={(input) => reorderSlideMutation.mutateAsync(input)}
               onDirtyChange={setSlideDirty}
+              registerSaveHandler={registerSlideSaveHandler}
             />
           ) : isSheet && data ? (
             <View style={{ flex: 1, minHeight: 0 }}>
@@ -826,8 +996,11 @@ export function GoogleDocEditorView({
                 sheetsApiEnabled={data.sheetsApiEnabled !== false}
                 sheetsApiHint={data.sheetsApiHint}
                 saving={saveSheetMutation.isPending}
-                onSave={(sheetTitle, rows) => saveSheetMutation.mutate({ sheetTitle, rows })}
+                onSave={(sheetTitle, rows) =>
+                  saveSheetMutation.mutateAsync({ sheetTitle, rows })
+                }
                 onDirtyChange={setSheetDirty}
+                registerSaveHandler={registerSheetSaveHandler}
               />
             </View>
           ) : data && isInlineEditable ? (
@@ -943,6 +1116,19 @@ export function GoogleDocEditorView({
                     <Text style={{ flex: 1, minWidth: 160, fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
                       {t.editorRichBannerDesc}
                     </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setAppendOpen(true)}
+                      style={{
+                        ...headerBtnStyle,
+                        borderColor: accent.main,
+                        backgroundColor: accent.main,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: "600", color: accentOn }}>
+                        {t.editorSafeAppend}
+                      </Text>
+                    </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => void openExternal(externalUrl)}
@@ -1100,6 +1286,59 @@ export function GoogleDocEditorView({
                 <Text style={{ fontSize: 14, color: g.textSecondary }}>×</Text>
               </Pressable>
             </View>
+            <View
+              style={{
+                padding: 12,
+                gap: 8,
+                borderBottomWidth: 1,
+                borderBottomColor: g.border,
+              }}
+            >
+              <TextInput
+                value={newCommentText}
+                onChangeText={setNewCommentText}
+                multiline
+                placeholder={t.editorCommentPlaceholder}
+                placeholderTextColor={g.textSecondary}
+                style={{
+                  minHeight: 56,
+                  fontSize: 12.5,
+                  lineHeight: 18,
+                  color: g.textPrimary,
+                  backgroundColor: g.inputBg,
+                  borderWidth: 1,
+                  borderColor: g.border,
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  textAlignVertical: "top",
+                }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                disabled={!newCommentText.trim() || createCommentMutation.isPending}
+                onPress={() =>
+                  createCommentMutation.mutate({ content: newCommentText })
+                }
+                style={{
+                  alignSelf: "flex-end",
+                  height: 30,
+                  paddingHorizontal: 12,
+                  borderRadius: 15,
+                  backgroundColor: accent.main,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity:
+                    !newCommentText.trim() || createCommentMutation.isPending ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: accentOn }}>
+                  {createCommentMutation.isPending
+                    ? t.editorCommentPosting
+                    : t.editorCommentPost}
+                </Text>
+              </Pressable>
+            </View>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
               {commentsQuery.isLoading ? (
                 <Text style={{ fontSize: 12, color: g.textSecondary }}>
@@ -1189,6 +1428,99 @@ export function GoogleDocEditorView({
                         </Text>
                       </View>
                     ))}
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          setReplyOpenId((cur) => (cur === comment.id ? null : comment.id))
+                        }
+                        style={{ paddingVertical: 3, paddingHorizontal: 4 }}
+                      >
+                        <Text style={{ fontSize: 11.5, fontWeight: "600", color: accent.text }}>
+                          {t.editorCommentReply}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={replyCommentMutation.isPending}
+                        onPress={() =>
+                          replyCommentMutation.mutate({
+                            commentId: comment.id,
+                            action: comment.resolved ? "reopen" : "resolve",
+                          })
+                        }
+                        style={{ paddingVertical: 3, paddingHorizontal: 4 }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: "600",
+                            color: comment.resolved ? g.docsBlue : g.sheetsGreen,
+                          }}
+                        >
+                          {comment.resolved
+                            ? t.editorCommentReopen
+                            : t.editorCommentMarkResolved}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    {replyOpenId === comment.id ? (
+                      <View style={{ gap: 6, marginTop: 4 }}>
+                        <TextInput
+                          value={replyDrafts[comment.id] ?? ""}
+                          onChangeText={(value) =>
+                            setReplyDrafts((prev) => ({ ...prev, [comment.id]: value }))
+                          }
+                          multiline
+                          placeholder={t.editorCommentReplyPlaceholder}
+                          placeholderTextColor={g.textSecondary}
+                          style={{
+                            minHeight: 48,
+                            fontSize: 12,
+                            lineHeight: 17,
+                            color: g.textPrimary,
+                            backgroundColor: g.inputBg,
+                            borderWidth: 1,
+                            borderColor: g.border,
+                            borderRadius: 8,
+                            paddingHorizontal: 9,
+                            paddingVertical: 6,
+                            textAlignVertical: "top",
+                          }}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={
+                            !(replyDrafts[comment.id] ?? "").trim() ||
+                            replyCommentMutation.isPending
+                          }
+                          onPress={() =>
+                            replyCommentMutation.mutate({
+                              commentId: comment.id,
+                              content: replyDrafts[comment.id] ?? "",
+                            })
+                          }
+                          style={{
+                            alignSelf: "flex-end",
+                            height: 28,
+                            paddingHorizontal: 10,
+                            borderRadius: 14,
+                            backgroundColor: accent.main,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity:
+                              !(replyDrafts[comment.id] ?? "").trim() ||
+                              replyCommentMutation.isPending
+                                ? 0.5
+                                : 1,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: "600", color: accentOn }}>
+                            {t.editorCommentReplySend}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </View>
                 ))
               )}
@@ -1196,6 +1528,91 @@ export function GoogleDocEditorView({
           </View>
         ) : null}
       </View>
+
+      {appendOpen ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 95,
+            backgroundColor: "rgba(0,0,0,0.28)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 460,
+              borderRadius: 16,
+              backgroundColor: g.paperBg,
+              padding: 20,
+              gap: 12,
+              ...(Platform.OS === "web"
+                ? { boxShadow: "0 6px 20px rgba(0,0,0,0.16)" }
+                : { elevation: 10 }),
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
+              {t.editorAppendTitle}
+            </Text>
+            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+              {t.editorAppendDesc}
+            </Text>
+            <TextInput
+              value={appendText}
+              onChangeText={setAppendText}
+              multiline
+              placeholder={t.editorAppendPlaceholder}
+              placeholderTextColor={g.textSecondary}
+              style={{
+                minHeight: 140,
+                fontSize: 12.5,
+                lineHeight: 19,
+                color: g.textPrimary,
+                backgroundColor: g.inputBg,
+                borderWidth: 1,
+                borderColor: g.border,
+                borderRadius: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                textAlignVertical: "top",
+              }}
+            />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setAppendOpen(false);
+                  setAppendText("");
+                }}
+                style={headerBtnStyle}
+              >
+                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!appendText.trim() || appendDocMutation.isPending}
+                onPress={() => appendDocMutation.mutate(appendText)}
+                style={{
+                  ...headerBtnStyle,
+                  borderColor: accent.main,
+                  backgroundColor: accent.main,
+                  opacity: !appendText.trim() || appendDocMutation.isPending ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: accentOn }}>
+                  {appendDocMutation.isPending ? t.editorAppending : t.editorAppendConfirm}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
 
       {richConfirmOpen ? (
         <View
@@ -1289,7 +1706,9 @@ export function GoogleDocEditorView({
               {t.editorLeaveTitle}
             </Text>
             <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
-              {isInlineEditable ? t.editorLeaveDesc : t.editorLeaveSaveUnavailable}
+              {isInlineEditable || isSheet || isSlide
+                ? t.editorLeaveDesc
+                : t.editorLeaveSaveUnavailable}
             </Text>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
               <Pressable

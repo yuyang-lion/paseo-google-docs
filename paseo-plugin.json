@@ -1,12 +1,12 @@
 {
   "id": "google-docs",
   "name": "Google Docs & Drive",
-  "description": "Native Material 3 Google Drive workspace inside Paseo: one-click Google OAuth 2.0 sign-in (RFC 8252 loopback + PKCE), Service Account support for shared folders, Docs/Sheets/Slides/Markdown (.md) editing, and 6 built-in Agent tools.",
+  "description": "Native Material 3 Google Drive workspace inside Paseo: one-click Google OAuth 2.0 sign-in (RFC 8252 loopback + PKCE), Service Account support, Docs/Sheets/Slides/Markdown editing & PDF/image preview, full comments, API health check, and 10 built-in Agent tools.",
   "icon": "assets/icon.png",
   "translations": {
     "zh-CN": {
       "name": "Google 文档与云端硬盘",
-      "description": "在 Paseo 内原生集成 Material 3 Google Drive 工作台：支持 Google 官方 OAuth 2.0 个人账号一键登录（RFC 8252 回环 + PKCE）、Service Account 团队共享文件夹、Docs / Sheets / Slides / Markdown (.md) 编辑，并内置 6 个 Agent 工具。"
+      "description": "在 Paseo 内原生集成 Material 3 Google Drive 工作台：支持 Google 官方 OAuth 2.0 个人账号一键登录（RFC 8252 回环 + PKCE）、Service Account 团队共享、Docs / Sheets / Slides / Markdown 编辑与 PDF/图片预览、完整评论批注、API 体检，并内置 10 个 Agent 工具。"
     }
   },
   "media": [],

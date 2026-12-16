@@ -5,26 +5,33 @@ import { GoogleAuthManager } from "./server/google-auth";
 import { runHealthCheck } from "./server/health-check";
 import {
   addSlideRpc,
+  appendDocRpc,
   authStatusRpc,
   commentsRpc,
+  createCommentRpc,
   createDocRpc,
   createFolderRpc,
+  deleteSlideRpc,
   driveAboutRpc,
   fileActionRpc,
   healthCheckRpc,
   listFilesRpc,
+  moveFileRpc,
   oauthLoopbackCancelRpc,
   oauthLoopbackCompleteRpc,
   oauthLoopbackStartRpc,
   oauthLoopbackStatusRpc,
   previewFileRpc,
   readDocRpc,
+  reorderSlideRpc,
+  replyCommentRpc,
   resumeServiceAccountRpc,
   saveCredentialsRpc,
   saveDocRpc,
   saveSheetRpc,
   saveSlideRpc,
   signOutRpc,
+  uploadFileRpc,
 } from "./shared/rpc";
 import { DEFAULT_SETTINGS, pluginSettings, type GoogleDocsSettings } from "./shared/settings";
 
@@ -78,6 +85,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(readDocRpc, ({ documentId }) => api.readDocument(documentId));
   server.handle(previewFileRpc, ({ documentId }) => api.previewFile(documentId));
   server.handle(saveDocRpc, (input) => api.saveDocument(input));
+  server.handle(appendDocRpc, (input) => api.appendDocument(input));
   server.handle(saveSheetRpc, (input) => api.saveSheet(input));
   server.handle(createDocRpc, (input) =>
     api.createDocument({
@@ -88,11 +96,17 @@ export default function contribute(server: PluginServerContext) {
     }),
   );
   server.handle(commentsRpc, ({ documentId }) => api.listComments(documentId));
+  server.handle(createCommentRpc, (input) => api.createComment(input));
+  server.handle(replyCommentRpc, (input) => api.replyComment(input));
   server.handle(driveAboutRpc, () => api.getDriveAbout());
   server.handle(createFolderRpc, (input) => api.createFolder(input));
+  server.handle(uploadFileRpc, (input) => api.uploadFile(input));
+  server.handle(moveFileRpc, (input) => api.moveFile(input));
   server.handle(fileActionRpc, (input) => api.fileAction(input));
   server.handle(saveSlideRpc, (input) => api.saveSlide(input));
   server.handle(addSlideRpc, (input) => api.addSlide(input));
+  server.handle(deleteSlideRpc, (input) => api.deleteSlide(input));
+  server.handle(reorderSlideRpc, (input) => api.reorderSlide(input));
   server.handle(healthCheckRpc, () => runHealthCheck(auth));
 
   const agentTools = createGoogleDocsAgentTools(api);

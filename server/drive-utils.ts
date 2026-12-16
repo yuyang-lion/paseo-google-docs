@@ -1,4 +1,10 @@
-import type { DriveFile, DriveSection, FileKind } from "../shared/rpc";
+import type {
+  DriveFile,
+  DriveSection,
+  DriveSortBy,
+  DriveSortOrder,
+  FileKind,
+} from "../shared/rpc";
 import { createCodedError } from "../shared/errors";
 
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -25,7 +31,7 @@ export interface RawDriveFile {
 export const DRIVE_FILE_FIELDS =
   "id,name,mimeType,modifiedTime,headRevisionId,webViewLink,parents,owners(displayName,emailAddress),size,starred,shared";
 
-const DRIVE_FILES_FIELDS = `files(${DRIVE_FILE_FIELDS})`;
+export const DRIVE_FILES_FIELDS = `nextPageToken,files(${DRIVE_FILE_FIELDS})`;
 
 export function extractDocumentId(input: string): string {
   const trimmed = input.trim();
@@ -170,6 +176,8 @@ export interface BuildDriveListQueryInput {
   isServiceAccount?: boolean;
   pageSize?: number;
   omitRootParent?: boolean;
+  sortBy?: DriveSortBy;
+  sortOrder?: DriveSortOrder;
 }
 
 export interface BuiltDriveListQuery {
@@ -231,10 +239,20 @@ export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): Built
     clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
   }
 
+  let orderBy =
+    section === "recent" ? "viewedByMeTime desc, modifiedTime desc" : "folder,modifiedTime desc";
+  const sortBy = input.sortBy;
+  if (sortBy) {
+    const direction = input.sortOrder === "asc" ? "" : " desc";
+    const driveField =
+      sortBy === "name" ? "name" : sortBy === "size" ? "quotaBytesUsed" : "modifiedTime";
+    orderBy = `folder,${driveField}${direction}`;
+  }
+
   return {
     section,
     q: clauses.join(" and "),
-    orderBy: section === "recent" ? "viewedByMeTime desc, modifiedTime desc" : "folder,modifiedTime desc",
+    orderBy,
     pageSize,
     fields: DRIVE_FILES_FIELDS,
   };

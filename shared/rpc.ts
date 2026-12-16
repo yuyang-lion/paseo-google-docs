@@ -17,6 +17,8 @@ export type FileKind = z.infer<typeof fileKindSchema>;
 export const creatableKindSchema = z.enum(["doc", "sheet", "slide", "markdown"]);
 export type CreatableFileKind = z.infer<typeof creatableKindSchema>;
 
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
 export const driveFileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -53,6 +55,7 @@ export const slidePageSchema = z.object({
   speakerNotes: z.string(),
   titleObjectId: z.string().nullable(),
   bodyObjectId: z.string().nullable(),
+  notesObjectId: z.string().nullable().optional(),
 });
 
 export type SlidePage = z.infer<typeof slidePageSchema>;
@@ -119,6 +122,12 @@ export const saveCredentialsRpc = defineRpc({
 export const driveSectionSchema = z.enum(["my-drive", "shared", "recent", "starred", "trash"]);
 export type DriveSection = z.infer<typeof driveSectionSchema>;
 
+export const driveSortBySchema = z.enum(["modifiedTime", "name", "size"]);
+export type DriveSortBy = z.infer<typeof driveSortBySchema>;
+
+export const driveSortOrderSchema = z.enum(["asc", "desc"]);
+export type DriveSortOrder = z.infer<typeof driveSortOrderSchema>;
+
 export const listFilesRpc = defineRpc({
   name: "gdocs.list",
   input: z.object({
@@ -129,10 +138,14 @@ export const listFilesRpc = defineRpc({
       .optional(),
     section: driveSectionSchema.optional(),
     pageSize: z.number().int().min(1).max(100).optional(),
+    sortBy: driveSortBySchema.optional(),
+    sortOrder: driveSortOrderSchema.optional(),
+    pageToken: z.string().optional(),
   }),
   output: z.object({
     folders: z.array(driveFileSchema),
     files: z.array(driveFileSchema),
+    nextPageToken: z.string().nullable(),
   }),
 });
 
@@ -173,6 +186,23 @@ export const saveDocRpc = defineRpc({
     expectedRevisionId: z.string().nullable().optional(),
     forceOverwriteRich: z.boolean().optional(),
     writeMode: z.enum(["markdown", "plain"]).optional(),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    title: z.string(),
+    fileKind: creatableKindSchema,
+    revisionId: z.string().nullable(),
+    charCount: z.number().int(),
+    savedAt: z.string(),
+  }),
+});
+
+export const appendDocRpc = defineRpc({
+  name: "gdocs.append",
+  input: z.object({
+    documentId: z.string().min(1),
+    content: z.string(),
+    expectedRevisionId: z.string().nullable().optional(),
   }),
   output: z.object({
     documentId: z.string(),
@@ -228,6 +258,33 @@ export const commentsRpc = defineRpc({
   output: z.object({
     documentId: z.string(),
     comments: z.array(docCommentSchema),
+  }),
+});
+
+export const createCommentRpc = defineRpc({
+  name: "gdocs.comment-create",
+  input: z.object({
+    documentId: z.string().min(1),
+    content: z.string(),
+    quotedText: z.string().optional(),
+  }),
+  output: docCommentSchema,
+});
+
+export const replyCommentRpc = defineRpc({
+  name: "gdocs.comment-reply",
+  input: z.object({
+    documentId: z.string().min(1),
+    commentId: z.string().min(1),
+    content: z.string().optional(),
+    action: z.enum(["resolve", "reopen"]).optional(),
+  }),
+  output: z.object({
+    id: z.string(),
+    author: z.string(),
+    content: z.string(),
+    createdTime: z.string().nullable(),
+    action: z.string().nullable(),
   }),
 });
 
@@ -314,6 +371,26 @@ export const createFolderRpc = defineRpc({
   output: driveFileSchema,
 });
 
+export const uploadFileRpc = defineRpc({
+  name: "gdocs.upload-file",
+  input: z.object({
+    name: z.string(),
+    mimeType: z.string().optional(),
+    base64Data: z.string(),
+    parentId: z.string().optional(),
+  }),
+  output: driveFileSchema,
+});
+
+export const moveFileRpc = defineRpc({
+  name: "gdocs.move-file",
+  input: z.object({
+    fileId: z.string().min(1),
+    targetFolderId: z.string().min(1),
+  }),
+  output: driveFileSchema,
+});
+
 export const fileActionRpc = defineRpc({
   name: "gdocs.file-action",
   input: z.object({
@@ -331,6 +408,7 @@ export const saveSlideRpc = defineRpc({
     slideId: z.string().min(1),
     title: z.string(),
     body: z.string(),
+    speakerNotes: z.string().optional(),
     docTitle: z.string().optional(),
   }),
   output: z.object({
@@ -352,6 +430,37 @@ export const addSlideRpc = defineRpc({
     documentId: z.string(),
     slideId: z.string(),
     pageCount: z.number().int(),
+  }),
+});
+
+export const deleteSlideRpc = defineRpc({
+  name: "gdocs.delete-slide",
+  input: z.object({
+    documentId: z.string().min(1),
+    slideId: z.string().min(1),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    slideId: z.string(),
+    pageCount: z.number().int(),
+    deletedAt: z.string(),
+  }),
+});
+
+export const reorderSlideRpc = defineRpc({
+  name: "gdocs.reorder-slide",
+  input: z.object({
+    documentId: z.string().min(1),
+    slideId: z.string().min(1),
+    fromIndex: z.number().int().min(0),
+    toIndex: z.number().int().min(0),
+  }),
+  output: z.object({
+    documentId: z.string(),
+    slideId: z.string(),
+    fromIndex: z.number().int(),
+    toIndex: z.number().int(),
+    savedAt: z.string(),
   }),
 });
 

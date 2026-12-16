@@ -83,6 +83,29 @@ describe("bilingual rendering for all GDocsErrorCode", () => {
     }
   });
 
+  it("renders newly added v0.0.4 error codes in both languages without residual markers", () => {
+    const en = getStrings("en");
+    const zh = getStrings("zh-CN");
+    const newCodes: GDocsErrorCode[] = [
+      "ERR_COMMENT_CONTENT_REQUIRED",
+      "ERR_COMMENT_ID_REQUIRED",
+      "ERR_UPLOAD_TOO_LARGE",
+      "ERR_UPLOAD_NAME_REQUIRED",
+      "ERR_MOVE_INVALID_TARGET",
+      "ERR_SLIDE_DELETE_LAST",
+    ];
+    for (const code of newCodes) {
+      expect(ALL_CODES).toContain(code);
+      const err = createCodedError(code);
+      const enText = formatServerError(err, en);
+      const zhText = formatServerError(err, zh);
+      expect(enText).not.toContain("[GDOCS_ERR");
+      expect(zhText).not.toContain("[GDOCS_ERR");
+      expect(zhText).toMatch(/[\u4e00-\u9fff]/);
+      expect(enText).not.toBe(zhText);
+    }
+  });
+
   it("uses the fallback message when a template is missing from the dictionary", () => {
     const err = createCodedError("ERR_OAUTH_EXPIRED", undefined, "Fallback text");
     const emptyT = { errorUnknown: "Unknown error" } as unknown as ReturnType<typeof getStrings>;

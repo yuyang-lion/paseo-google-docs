@@ -36,16 +36,31 @@ export function SlideEditor({
   slidesApiHint,
   onSaveSlide,
   onAddSlide,
+  onDeleteSlide,
+  onReorderSlide,
   onDirtyChange,
+  registerSaveHandler,
 }: {
   theme: PluginSurfaceProps["theme"];
   layout?: PluginSurfaceProps["layout"];
   slides: SlidePage[];
   slidesApiEnabled?: boolean;
   slidesApiHint?: string | null;
-  onSaveSlide(input: { slideId: string; title: string; body: string }): Promise<unknown>;
+  onSaveSlide(input: {
+    slideId: string;
+    title: string;
+    body: string;
+    speakerNotes?: string;
+  }): Promise<unknown>;
   onAddSlide(input: { title?: string; body?: string }): Promise<unknown>;
+  onDeleteSlide?(input: { slideId: string }): Promise<unknown>;
+  onReorderSlide?(input: {
+    slideId: string;
+    fromIndex: number;
+    toIndex: number;
+  }): Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
+  registerSaveHandler?: (fn: (() => Promise<boolean>) | null) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const settingsState = useSettings(pluginSettings);
@@ -62,12 +77,16 @@ export function SlideEditor({
   const dirtyRef = useRef<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const pendingSelectLastRef = useRef(false);
   const prevSlideCountRef = useRef(slides.length);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
+  const saveHandlerRef = useRef<() => Promise<boolean>>(async () => false);
   const anyDirty = Object.values(dirtyMap).some(Boolean);
 
   useEffect(() => {
@@ -79,7 +98,12 @@ export function SlideEditor({
       slides.map((slide) => {
         const existing = prev.find((item) => item.slideId === slide.slideId);
         if (existing && dirtyRef.current[slide.slideId]) {
-          return { ...slide, title: existing.title, body: existing.body };
+          return {
+            ...slide,
+            title: existing.title,
+            body: existing.body,
+            speakerNotes: existing.speakerNotes,
+          };
         }
         return slide;
       }),
@@ -114,7 +138,7 @@ export function SlideEditor({
     });
   }
 
-  function updateActiveField(field: "title" | "body", value: string) {
+  function updateActiveField(field: "title" | "body" | "speakerNotes", value: string) {
     if (!activeSlide || readOnly) return;
     setLocalSlides((prev) =>
       prev.map((slide) =>
@@ -132,12 +156,95 @@ export function SlideEditor({
         slideId: activeSlide.slideId,
         title: activeSlide.title,
         body: activeSlide.body,
+        speakerNotes: activeSlide.speakerNotes,
       });
       markDirty(activeSlide.slideId, false);
     } catch {
       // Parent mutation surfaces the error toast.
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSaveAll(): Promise<boolean> {
+    if (readOnly || saving) return false;
+    const dirtySlides = localSlides.filter((slide) =>
+      Boolean(dirtyMap[slide.slideId] || dirtyRef.current[slide.slideId]),
+    );
+    const targets = dirtySlides.length > 0 ? dirtySlides : activeSlide ? [activeSlide] : [];
+    if (targets.length === 0) return true;
+    setSaving(true);
+    let ok = true;
+    try {
+      for (const slide of targets) {
+        await onSaveSlide({
+          slideId: slide.slideId,
+          title: slide.title,
+          body: slide.body,
+          speakerNotes: slide.speakerNotes,
+        });
+        markDirty(slide.slideId, false);
+      }
+    } catch {
+      ok = false;
+    } finally {
+      setSaving(false);
+    }
+    return ok;
+  }
+
+  saveHandlerRef.current = handleSaveAll;
+
+  useEffect(() => {
+    if (!registerSaveHandler) return;
+    registerSaveHandler(() => saveHandlerRef.current());
+    return () => registerSaveHandler(null);
+  }, [registerSaveHandler]);
+
+  async function handleMoveSlide(delta: number) {
+    if (!activeSlide || readOnly || reordering || !onReorderSlide) return;
+    const targetIndex = currentIndex + delta;
+    if (targetIndex < 0 || targetIndex >= localSlides.length) return;
+    setReordering(true);
+    try {
+      await onReorderSlide({
+        slideId: activeSlide.slideId,
+        fromIndex: currentIndex,
+        toIndex: targetIndex,
+      });
+      setLocalSlides((prev) => {
+        const next = [...prev];
+        const [moved] = next.splice(currentIndex, 1);
+        if (!moved) return prev;
+        next.splice(targetIndex, 0, moved);
+        return next;
+      });
+      setActiveIndex(targetIndex);
+    } catch {
+      // Parent mutation surfaces the error toast.
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  async function handleDeleteSlide() {
+    if (!activeSlide || readOnly || deleting || localSlides.length <= 1 || !onDeleteSlide) {
+      return;
+    }
+    setDeleteConfirmOpen(false);
+    setDeleting(true);
+    const deletingId = activeSlide.slideId;
+    const deletingIndex = currentIndex;
+    try {
+      await onDeleteSlide({ slideId: deletingId });
+      setLocalSlides((prev) => prev.filter((slide) => slide.slideId !== deletingId));
+      markDirty(deletingId, false);
+      setActiveIndex((idx) => Math.max(0, Math.min(idx, localSlides.length - 2)));
+      void deletingIndex;
+    } catch {
+      // Parent mutation surfaces the error toast.
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -448,6 +555,78 @@ export function SlideEditor({
 
             <Pressable
               accessibilityRole="button"
+              disabled={readOnly || reordering || currentIndex <= 0 || !onReorderSlide}
+              onPress={() => void handleMoveSlide(-1)}
+              style={{
+                ...toolbarButtonStyle,
+                backgroundColor: g.paperBg,
+                borderColor: g.border,
+                opacity: readOnly || reordering || currentIndex <= 0 || !onReorderSlide ? 0.4 : 1,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+                {t.slideMoveUp}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={
+                readOnly ||
+                reordering ||
+                currentIndex >= localSlides.length - 1 ||
+                !onReorderSlide
+              }
+              onPress={() => void handleMoveSlide(1)}
+              style={{
+                ...toolbarButtonStyle,
+                backgroundColor: g.paperBg,
+                borderColor: g.border,
+                opacity:
+                  readOnly ||
+                  reordering ||
+                  currentIndex >= localSlides.length - 1 ||
+                  !onReorderSlide
+                    ? 0.4
+                    : 1,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "500", color: g.textPrimary }}>
+                {t.slideMoveDown}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={
+                readOnly ||
+                deleting ||
+                localSlides.length <= 1 ||
+                !activeSlide ||
+                !onDeleteSlide
+              }
+              onPress={() => setDeleteConfirmOpen(true)}
+              style={{
+                ...toolbarButtonStyle,
+                backgroundColor: g.paperBg,
+                borderColor: g.border,
+                opacity:
+                  readOnly ||
+                  deleting ||
+                  localSlides.length <= 1 ||
+                  !activeSlide ||
+                  !onDeleteSlide
+                    ? 0.4
+                    : 1,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: "500", color: g.googleRed }}>
+                {t.slideDelete}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
               disabled={!activeSlide}
               onPress={() => setPresenting(true)}
               style={{
@@ -642,17 +821,101 @@ export function SlideEditor({
             </Pressable>
             {notesOpen ? (
               <ScrollView
-                style={{ maxHeight: 120 }}
+                style={{ maxHeight: 140 }}
                 contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12 }}
               >
-                <Text style={{ fontSize: 12.5, lineHeight: 18, color: g.textSecondary }}>
-                  {activeSlide?.speakerNotes || t.slideSpeakerNotesEmpty}
-                </Text>
+                {activeSlide ? (
+                  <TextInput
+                    value={activeSlide.speakerNotes}
+                    editable={!readOnly}
+                    multiline
+                    onChangeText={(value) => updateActiveField("speakerNotes", value)}
+                    placeholder={t.slideSpeakerNotesPlaceholder}
+                    placeholderTextColor={g.textSecondary}
+                    style={{
+                      minHeight: 64,
+                      fontSize: 12.5,
+                      lineHeight: 18,
+                      color: g.textPrimary,
+                      backgroundColor: g.inputBg,
+                      borderWidth: 1,
+                      borderColor: g.border,
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      textAlignVertical: "top",
+                    }}
+                  />
+                ) : (
+                  <Text style={{ fontSize: 12.5, lineHeight: 18, color: g.textSecondary }}>
+                    {t.slideSpeakerNotesEmpty}
+                  </Text>
+                )}
               </ScrollView>
             ) : null}
           </View>
         </View>
       </View>
+
+      {deleteConfirmOpen ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 95,
+            backgroundColor: "rgba(0,0,0,0.28)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 380,
+              borderRadius: 16,
+              backgroundColor: g.paperBg,
+              padding: 20,
+              gap: 12,
+              ...slideShadow,
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: "600", color: g.textPrimary }}>
+              {t.slideDeleteConfirmTitle}
+            </Text>
+            <Text style={{ fontSize: 12.5, lineHeight: 19, color: g.textSecondary }}>
+              {t.slideDeleteConfirmDesc}
+            </Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setDeleteConfirmOpen(false)}
+                style={toolbarButtonStyle}
+              >
+                <Text style={{ fontSize: 12.5, color: g.textPrimary }}>{t.commonCancel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={deleting}
+                onPress={() => void handleDeleteSlide()}
+                style={{
+                  ...toolbarButtonStyle,
+                  paddingHorizontal: 16,
+                  backgroundColor: g.googleRed,
+                  opacity: deleting ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#FFFFFF" }}>
+                  {t.slideDeleteConfirmAction}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

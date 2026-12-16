@@ -1,16 +1,16 @@
 # Paseo Plugin: Google Docs & Drive
 
-A **Material 3 Google Drive workspace** inside [Paseo](https://paseo.sh): sign in with a personal Google account via official RFC 8252 OAuth 2.0, browse and organize Drive, edit Docs / Sheets / Slides / Markdown in the right-hand panel, and give left-side AI Agents 6 built-in Google Docs tools.
+A **Material 3 Google Drive workspace** inside [Paseo](https://paseo.sh): sign in with a personal Google account via official RFC 8252 OAuth 2.0, browse and organize Drive, edit Docs / Sheets / Slides / Markdown and preview PDF/images in the right-hand panel, and give left-side AI Agents 10 built-in Google Workspace tools.
 
 ## Features
 
-- **Material 3 Drive browser**: Search, My Drive / Shared with me / Recent / Starred / Trash, breadcrumb folder navigation, full-type visibility & filters (Docs, Sheets, Slides, Markdown, PDF, Images, Office, Other), list & grid views, storage quota, create/rename/star/trash/restore, and new folders.
-- **In-panel editors & file preview**: Edit Google Docs (styled Markdown write-back, rich-content safety guard, optimistic revision conflict resolution), Sheets, Slides, and Markdown files without leaving Paseo, with Paseo tab dirty-state tracking, leave confirmation, and 7-day local auto-draft recovery; preview PDF, images (fit/zoom), and text/code files inline.
+- **Material 3 Drive browser**: Search, My Drive / Shared with me / Recent / Starred / Trash, breadcrumb folder navigation, full-type visibility & filters (Docs, Sheets, Slides, Markdown, PDF, Images, Office, Other), sorting (modified time / name / size) & infinite pagination ("Load more"), list & grid views, storage quota, local file upload (up to 10 MB), move to folder, copy link, create/rename/star/trash/restore, and new folders.
+- **In-panel editors & file preview**: Edit Google Docs (styled Markdown write-back, lossless Markdown append for rich docs, rich-content safety guard, optimistic revision conflict resolution), Sheets, Slides (including editable speaker notes, slide delete & reorder), and Markdown files without leaving Paseo, with unified `Cmd/Ctrl+S` + "Save & Leave" across all editors, Paseo tab dirty-state tracking, 7-day local auto-draft recovery, full interactive comments (post / reply / resolve / reopen), one-click "Copy for Agent", and inline preview for PDF, images (fit/zoom), and text/code files.
 - **Google API health check**: Built-in diagnostics for Drive, Docs, Sheets, and Slides APIs with latency badges and one-click Google Cloud Console enable links when an API is disabled.
 - **RFC 8252 OAuth 2.0 sign-in**: System browser authorization with a `127.0.0.1` loopback callback, PKCE `S256`, `state` validation, persistent refresh tokens, and `0600` local storage.
 - **Remote-friendly**: Remote-server users can paste the browser callback URL into Paseo, or configure a fixed loopback port with SSH port forwarding.
 - **Service Account support**: Paste a Service Account JSON for permanent access to shared team folders / shared drives.
-- **6 Agent tools**: `google_docs_list`, `google_docs_read`, `google_docs_save`, `google_docs_create`, `google_docs_comments`, `google_sheets_save`.
+- **10 Agent tools**: `google_docs_list`, `google_docs_read`, `google_docs_save`, `google_docs_append`, `google_docs_create`, `google_docs_comments`, `google_docs_comment_add`, `google_sheets_save`, `google_slides_save`, `google_slides_add`.
 - **Full bilingual UI & error i18n** (Chinese / English, automatic or manual) across client & server errors, with zero native npm runtime dependencies.
 
 ## Installation
@@ -48,12 +48,16 @@ If Paseo's server runs remotely (for example on Linux while the Paseo app is on 
 
 When enabled in settings, interactive Paseo Agents can call:
 
-- `google_docs_list` — list/search Drive folders and Docs/Sheets/Slides/Markdown files
+- `google_docs_list` — list/search Drive folders and all Drive file types
 - `google_docs_read` — read Docs, Sheets (Markdown + tabs), Slides, and Markdown files
-- `google_docs_save` — save text/Markdown content and optional title to Docs or `.md` files
+- `google_docs_save` — save text/Markdown content and optional title to Docs or `.md` files (with optimistic locking & rich-content guard)
+- `google_docs_append` — losslessly append styled Markdown sections to Docs (preserving images/tables/equations) or `.md` files
 - `google_docs_create` — create new Docs, Sheets, Slides, or `.md` files
 - `google_docs_comments` — list comments and replies
+- `google_docs_comment_add` — post a new review comment, reply to an existing comment, or resolve/reopen it
 - `google_sheets_save` — write a 2D matrix of cell values/formulas into a Sheet tab
+- `google_slides_save` — update title, body, and speaker notes on a Slide page
+- `google_slides_add` — add a new Slide page with optional title and body
 
 ## Privacy & Security
 

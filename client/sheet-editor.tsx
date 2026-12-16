@@ -58,14 +58,16 @@ export function GoogleSheetEditor({
   saving,
   onSave,
   onDirtyChange,
+  registerSaveHandler,
 }: {
   theme: PluginSurfaceProps["theme"];
   tabs: SheetTab[];
   sheetsApiEnabled: boolean;
   sheetsApiHint?: string | null;
   saving: boolean;
-  onSave: (sheetTitle: string, rows: string[][]) => void;
+  onSave: (sheetTitle: string, rows: string[][]) => void | Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
+  registerSaveHandler?: (fn: (() => Promise<boolean>) | null) => void;
 }) {
   const g = useMemo(() => getGooglePalette(theme), [theme]);
   const settingsState = useSettings(pluginSettings);
@@ -82,10 +84,30 @@ export function GoogleSheetEditor({
   const [selectedCell, setSelectedCell] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
+  const saveHandlerRef = useRef<() => Promise<boolean>>(async () => false);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
+  saveHandlerRef.current = async () => {
+    if (!sheetsApiEnabled) return false;
+    try {
+      await onSaveRef.current(activeTab.title, trimGridForSave(grid));
+      setDirty(false);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty);
   }, [dirty]);
+
+  useEffect(() => {
+    if (!registerSaveHandler) return;
+    registerSaveHandler(() => saveHandlerRef.current());
+    return () => registerSaveHandler(null);
+  }, [registerSaveHandler]);
 
   useEffect(() => {
     const nextKey = `${activeTab.title}::${JSON.stringify(activeTab.rows)}`;
@@ -272,7 +294,7 @@ export function GoogleSheetEditor({
             <Pressable
               accessibilityRole="button"
               disabled={!dirty || saving}
-              onPress={() => onSave(activeTab.title, trimGridForSave(grid))}
+              onPress={() => void saveHandlerRef.current()}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
