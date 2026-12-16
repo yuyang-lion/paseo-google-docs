@@ -21,19 +21,19 @@ flowchart TB
         Settings["GoogleDocsSettingsScreen<br/>语言 / 端口 / 认证 / API 体检 / Agent 开关"]
 
         subgraph DriveUI["Material 3 Google Drive (Modular)"]
-            Browser["GoogleDriveBrowser<br/>分页 / 排序 / 上传 / 移动 / 共享"]
+            Browser["GoogleDriveBrowser<br/>分页 / 排序偏好 / 批量多选 / 拖拽上传"]
             Header["drive-header.tsx"]
             Sidebar["drive-sidebar.tsx"]
             FileViews["drive-file-views.tsx"]
-            Modals["drive-modals.tsx + share-modal.tsx"]
+            Modals["drive-modals.tsx + share-modal.tsx + drive-prefs.ts"]
         end
 
         subgraph Editors["Workspace Editors & Preview Suite"]
             DocEditor["GoogleDocEditorView<br/>A4白纸 + MarkdownPreview + 草稿恢复"]
-            DocParts["doc-comments-drawer.tsx + doc-editor-modals.tsx"]
+            DocParts["doc-comments-drawer / doc-editor-modals<br/>doc-find-bar / doc-outline / doc-revisions-modal"]
             SheetEditor["GoogleSheetEditor + sheet-csv.ts<br/>绿色网格 + Tab CRUD + CSV + 键盘导航"]
             SlideEditor["SlideEditor<br/>琥珀黄 16:9 胶片栏 + 备注 + 删页/排序"]
-            FilePreview["FilePreviewView<br/>PDF / 图片缩放 / 文本预览 / 下载"]
+            FilePreview["FilePreviewView<br/>PDF / 图片缩放 / 文本预览 / 版本历史 / 下载"]
         end
     end
 
@@ -46,7 +46,7 @@ flowchart TB
         ApiDomains["api-common / api-drive / api-docs<br/>api-sheets-slides / api-comments"]
         Parsers["drive-utils / docs-parser / docs-markdown / slides-parser"]
         Http["http-client.ts (CONNECT 代理)"]
-        AgentTools["agent-tools.ts (11 Tools)"]
+        AgentTools["agent-tools.ts (12 Tools)"]
     end
 
     Entry --> Panel & Settings

@@ -206,6 +206,17 @@ describe("drive file classification and expanded queries", () => {
     expect(pdf.size).toBe(1048576);
     expect(pdf.webViewLink).toBe("https://drive.google.com/file/d/pdf-1/view");
   });
+
+  it("omits orderBy when fullText search query is present to avoid Drive API HTTP 403", () => {
+    const search = buildDriveListQuery({
+      section: "my-drive",
+      query: "paseo",
+      sortBy: "modifiedTime",
+      sortOrder: "desc",
+    });
+    expect(search.q).toContain("fullText contains 'paseo'");
+    expect(search.orderBy).toBe("");
+  });
 });
 
 describe("parsePresentationSlides", () => {

@@ -68,11 +68,11 @@ export async function listFiles(authHeaders: AuthHeadersFn, input: {
     const params = new URLSearchParams({
       q: built.q,
       pageSize: String(built.pageSize),
-      orderBy: built.orderBy,
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
       fields: built.fields,
     });
+    if (built.orderBy) params.set("orderBy", built.orderBy);
     if (token) params.set("pageToken", token);
     const resp = await httpRequest(`${DRIVE_API}/files?${params.toString()}`, { headers });
     const data = JSON.parse(resp.body.toString("utf8")) as {

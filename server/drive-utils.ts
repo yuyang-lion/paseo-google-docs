@@ -248,6 +248,10 @@ export function buildDriveListQuery(input: BuildDriveListQueryInput = {}): Built
       sortBy === "name" ? "name" : sortBy === "size" ? "quotaBytesUsed" : "modifiedTime";
     orderBy = `folder,${driveField}${direction}`;
   }
+  // Google Drive API v3 rejects `orderBy` whenever `q` contains `fullText contains` (HTTP 403).
+  if (queryText) {
+    orderBy = "";
+  }
 
   return {
     section,
