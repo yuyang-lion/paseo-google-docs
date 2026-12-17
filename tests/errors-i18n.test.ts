@@ -139,6 +139,33 @@ describe("bilingual rendering for all GDocsErrorCode", () => {
     }
   });
 
+
+  it("renders v0.2.0 broker and callback error codes in both languages", () => {
+    const en = getStrings("en");
+    const zh = getStrings("zh-CN");
+    const newCodes: GDocsErrorCode[] = [
+      "ERR_OAUTH_BROKER_INVALID_URL",
+      "ERR_OAUTH_BROKER_REQUEST_FAILED",
+      "ERR_OAUTH_CALLBACK_URL_INVALID",
+    ];
+    for (const code of newCodes) {
+      expect(ALL_CODES).toContain(code);
+      const err = createCodedError(code, SAMPLE_PARAMS);
+      const enText = formatServerError(err, en);
+      const zhText = formatServerError(err, zh);
+      expect(enText).not.toContain("[GDOCS_ERR");
+      expect(zhText).not.toContain("[GDOCS_ERR");
+      expect(enText).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
+      expect(zhText).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
+      expect(zhText).toMatch(/[\u4e00-\u9fff]/);
+      expect(enText).not.toBe(zhText);
+      if (code === "ERR_OAUTH_BROKER_REQUEST_FAILED") {
+        expect(enText).toContain("access_denied");
+        expect(zhText).toContain("access_denied");
+      }
+    }
+  });
+
   it("uses the fallback message when a template is missing from the dictionary", () => {
     const err = createCodedError("ERR_OAUTH_EXPIRED", undefined, "Fallback text");
     const emptyT = { errorUnknown: "Unknown error" } as unknown as ReturnType<typeof getStrings>;
@@ -168,14 +195,27 @@ describe("server source has no residual hardcoded Chinese exceptions", () => {
         .readdirSync(path.join(root, "server"))
         .filter((name) => name.endsWith(".ts"))
         .map((name) => path.join(root, "server", name)),
+      ...fs
+        .readdirSync(path.join(root, "broker"))
+        .filter((name) => name.endsWith(".ts"))
+        .map((name) => path.join(root, "broker", name)),
     ];
     const cjk = /[\u4e00-\u9fff]/;
     for (const file of files) {
       let content = fs.readFileSync(file, "utf8");
-      if (path.basename(file) === "oauth-loopback.ts") {
+      if (
+        path.basename(file) === "oauth-loopback.ts" ||
+        path.basename(file) === "core.ts"
+      ) {
         content = content
           .split("\n")
-          .filter((line) => !line.includes("<!doctype html>"))
+          .filter(
+            (line) =>
+              !line.includes("<!doctype html>") &&
+              !line.includes("<h1") &&
+              !line.includes("登录成功") &&
+              !line.includes("认证未完成"),
+          )
           .join("\n");
       }
       expect(cjk.test(content), `Found hardcoded Chinese in ${path.relative(root, file)}`).toBe(

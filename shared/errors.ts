@@ -40,7 +40,10 @@ export type GDocsErrorCode =
   | "ERR_SHEET_TAB_TITLE_REQUIRED"
   | "ERR_SHEET_DELETE_LAST"
   | "ERR_ACCOUNT_NOT_FOUND"
-  | "ERR_AGENT_PERMISSION_DENIED";
+  | "ERR_AGENT_PERMISSION_DENIED"
+  | "ERR_OAUTH_BROKER_INVALID_URL"
+  | "ERR_OAUTH_BROKER_REQUEST_FAILED"
+  | "ERR_OAUTH_CALLBACK_URL_INVALID";
 
 export type GDocsErrorParams = Record<string, string | number | boolean | null>;
 
@@ -109,6 +112,11 @@ export const GDOCS_ERROR_FALLBACKS: Record<GDocsErrorCode, string> = {
   ERR_ACCOUNT_NOT_FOUND: "The selected Google account was not found.",
   ERR_AGENT_PERMISSION_DENIED:
     'Permission "{permission}" is disabled in Google Docs & Drive → Permissions. Enable it in settings to allow the Agent to run this action.',
+  ERR_OAUTH_BROKER_INVALID_URL:
+    "Invalid OAuth Broker URL. Use an https:// URL (or http://127.0.0.1 / http://localhost for local development).",
+  ERR_OAUTH_BROKER_REQUEST_FAILED: "OAuth Broker request failed: {error}",
+  ERR_OAUTH_CALLBACK_URL_INVALID:
+    "Invalid OAuth callback URL. Use an https:// URL or http://127.0.0.1 / http://localhost.",
 };
 
 const CODED_ERROR_PATTERN = /^\[GDOCS_ERR:([A-Z0-9_]+)(?:\|([^\]]*))?\]\s*([\s\S]*)$/;

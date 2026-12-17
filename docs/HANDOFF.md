@@ -2,7 +2,7 @@
 
 ## 1. Product Goal & Current Release
 - **Repository**: `https://github.com/yuyang-lion/paseo-google-docs`
-- **Current Release**: **`v0.1.0`** (Antigravity-Grade Multi-Account OAuth 2.0 + Custom Labels & Account Switcher + Dual Scope Modes, 5-Tab Settings Hub, Granular Agent Write-Permission Guardrails, Native `@drive` Context Provider, 12 Built-in Agent Tools & Complete v0.1.0 Docs)
+- **Current Release**: **`v0.2.0`** (Product-Grade 3-Track Cross-Machine OAuth Architecture: Stateless HTTPS OAuth Broker Client & Reference `broker/` for Cloudflare Workers/Node.js, Custom Public HTTPS Callback URL & `web` OAuth Client Auto-Detection, Remote Zero-Click Clipboard Auto-Capture & Auto-Submit on Paste)
 - **Target Marketplace**: `plugins.paseo.sh` (Paseo `>=0.21.3`)
 
 ## 2. Finalized Architecture Decisions (Route A — Google RFC 8252 Compliant)
@@ -19,8 +19,8 @@
    - **Backend (Pure Node.js, zero runtime npm deps)**: `http-client.ts` (CONNECT proxy + `throwOnHttpError`), `oauth-loopback.ts`, `google-auth.ts`, `drive-utils.ts`, `docs-parser.ts`, `docs-markdown.ts`, `slides-parser.ts`, `health-check.ts`, domain-split API modules (`api-common.ts`, `api-drive.ts` incl. `listRevisions` & `searchDriveAttachments`, `api-docs.ts`, `api-sheets-slides.ts`, `api-comments.ts`) fronted by thin `google-api.ts` facade, and `agent-tools.ts` (12 interactive Agent tools with permission guardrails).
    - **Frontend (Google Material 3 + EN/zh-CN i18n)**: `google-drive-panel.tsx`, `google-auth-gate.tsx`, `google-drive-browser.tsx` (`drive-header.tsx` with multi-account switcher, `drive-sidebar.tsx`, `drive-file-views.tsx`, `drive-modals.tsx`, `share-modal.tsx`, `drive-prefs.ts`), `google-doc-editor-view.tsx` (`doc-format.ts`, `doc-outline.ts`, `doc-find-bar.tsx`, `doc-outline-popover.tsx`, `doc-revisions-modal.tsx`, `markdown-preview.tsx`, `draft-storage.ts`, `doc-comments-drawer.tsx`, `doc-editor-modals.tsx`, `sheet-editor.tsx` + `sheet-csv.ts`, `slide-editor.tsx`), `file-preview-view.tsx`, `error-i18n.ts`, `google-icons.tsx`, `google-theme.ts`, `i18n.ts`, and 5-tab `settings-screen.tsx` (`settings-overview-tab.tsx`, `settings-accounts-tab.tsx`, `settings-tools-tab.tsx`, `settings-permissions-tab.tsx`, `settings-context-tab.tsx`).
 4. **Quality & Verification**:
-   - `npm run typecheck`: 0 errors.
-   - `npm test`: 15 Vitest suites, 155 tests passing.
+   - `npm run typecheck`: 0 errors (including `broker/`).
+   - `npm test`: 16 Vitest suites, 185 tests passing.
    - Local Paseo plugin running from `/root/paseo-google-docs` (`paseo plugin reload google-docs`).
 
 ## 3. Team Roles

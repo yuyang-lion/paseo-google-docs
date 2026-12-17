@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, pluginSettings } from "../shared/settings";
 
-describe("UT-04 settings schema v7", () => {
-  it("parses empty object with all v7 defaults", () => {
+describe("UT-04 settings schema v8", () => {
+  it("parses empty object with all v8 defaults", () => {
     const parsed = pluginSettings.schema.parse({});
-    expect(pluginSettings.version).toBe(7);
+    expect(pluginSettings.version).toBe(8);
     expect(parsed.uiLanguage).toBe("auto");
     expect(parsed.oauthLoopbackPort).toBe(0);
     expect(parsed.serviceAccountPath).toBe("~/.config/google-docs-mcp/service-account.json");
@@ -18,6 +18,8 @@ describe("UT-04 settings schema v7", () => {
     expect(parsed.permEdit).toBe(true);
     expect(parsed.permComment).toBe(true);
     expect(parsed.permShare).toBe(true);
+    expect(parsed.oauthBrokerUrl).toBe("");
+    expect(parsed.oauthCallbackUrl).toBe("");
     expect(DEFAULT_SETTINGS).toEqual(parsed);
   });
 
@@ -125,5 +127,39 @@ describe("UT-04 settings schema v7", () => {
     expect(parsed.permComment).toBe(false);
     expect(parsed.permShare).toBe(false);
   });
+
+  it("seamlessly upgrades legacy v7 config with v8 broker/callback defaults", () => {
+    const legacyV7 = {
+      uiLanguage: "en",
+      oauthLoopbackPort: 0,
+      oauthScopeMode: "minimal",
+      permCreate: false,
+      permEdit: true,
+      permComment: false,
+      permShare: true,
+      serviceAccountPath: "/tmp/sa7.json",
+      oauthClientPath: "/tmp/oauth-client7.json",
+      oauthTokenPath: "/tmp/oauth-token7.json",
+      defaultFolderId: "folder-v7",
+      enableAgentTools: true,
+      defaultViewMode: "split",
+    };
+    const parsed = pluginSettings.schema.parse(legacyV7);
+    expect(parsed.oauthScopeMode).toBe("minimal");
+    expect(parsed.permCreate).toBe(false);
+    expect(parsed.permComment).toBe(false);
+    expect(parsed.oauthBrokerUrl).toBe("");
+    expect(parsed.oauthCallbackUrl).toBe("");
+  });
+
+  it("preserves explicit v8 broker and callback settings", () => {
+    const parsed = pluginSettings.schema.parse({
+      oauthBrokerUrl: "https://oauth-broker.example.com",
+      oauthCallbackUrl: "https://paseo.example.com/oauth/callback",
+    });
+    expect(parsed.oauthBrokerUrl).toBe("https://oauth-broker.example.com");
+    expect(parsed.oauthCallbackUrl).toBe("https://paseo.example.com/oauth/callback");
+  });
 });
+
 

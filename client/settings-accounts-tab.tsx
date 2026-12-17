@@ -10,14 +10,55 @@ import {
   accountsListRpc,
   authStatusRpc,
 } from "../shared/rpc";
+import { createCodedError } from "../shared/errors";
 import { pluginSettings, type GoogleDocsSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
 import type { GooglePalette } from "./google-theme";
 import type { Strings } from "./i18n";
+import { looksLikeOAuthCallbackUrl } from "./oauth-clipboard";
 import { useGoogleAuthFlow } from "./use-google-auth-flow";
 import { openExternal } from "./web";
 
 type ReadySettings = Extract<SettingsState<typeof pluginSettings.schema>, { status: "ready" }>;
+
+function normalizeBrokerUrlInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createCodedError("ERR_OAUTH_BROKER_INVALID_URL");
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+  if ((!isHttps && !isLocalHttp) || !parsed.hostname || parsed.username || parsed.password) {
+    throw createCodedError("ERR_OAUTH_BROKER_INVALID_URL");
+  }
+  const pathname = parsed.pathname.replace(/\/+$/g, "");
+  return `${parsed.origin}${pathname}`;
+}
+
+function normalizeCallbackUrlInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createCodedError("ERR_OAUTH_CALLBACK_URL_INVALID");
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+  if ((!isHttps && !isLocalHttp) || !parsed.hostname || parsed.username || parsed.password) {
+    throw createCodedError("ERR_OAUTH_CALLBACK_URL_INVALID");
+  }
+  return trimmed;
+}
 
 export function SettingsAccountsTab({
   settings,
@@ -47,6 +88,8 @@ export function SettingsAccountsTab({
   const [loopbackPortDraft, setLoopbackPortDraft] = useState(
     String(settings.values.oauthLoopbackPort),
   );
+  const [brokerUrlDraft, setBrokerUrlDraft] = useState(settings.values.oauthBrokerUrl);
+  const [callbackUrlDraft, setCallbackUrlDraft] = useState(settings.values.oauthCallbackUrl);
   const [manualCallbackInput, setManualCallbackInput] = useState("");
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState("");
@@ -135,9 +178,20 @@ export function SettingsAccountsTab({
   };
   const connected = overview?.activeMode === "oauth2" || overview?.activeMode === "service_account";
   const accounts = overview?.accounts ?? [];
+  const strategy = overview?.oauthAuthStrategy ?? "loopback";
+  const strategyLabel =
+    strategy === "broker"
+      ? t.accountsStrategyBroker
+      : strategy === "custom_callback"
+        ? t.accountsStrategyCustomCallback
+        : t.accountsStrategyLoopback;
 
   async function handleOAuthLogin() {
-    if (overview && overview.oauthClientSource === "none") {
+    if (
+      overview &&
+      !overview.oauthBrokerConfigured &&
+      overview.oauthClientSource === "none"
+    ) {
       setShowAdvanced(true);
       toast.show(t.settingsNeedOAuthClientToast, { variant: "info" });
       return;
@@ -178,6 +232,49 @@ export function SettingsAccountsTab({
     if (ok) {
       setManualCallbackInput("");
       await invalidateAll();
+    }
+  }
+
+  function handleManualCallbackInputChange(next: string) {
+    setManualCallbackInput(next);
+    if (looksLikeOAuthCallbackUrl(next) && !auth.manualCompleting) {
+      void (async () => {
+        const ok = await auth.submitManualCallback(next);
+        if (ok) {
+          setManualCallbackInput("");
+          await invalidateAll();
+        }
+      })();
+    }
+  }
+
+  async function handlePasteFromClipboard() {
+    const ok = await auth.pasteFromClipboardAndComplete();
+    if (ok) {
+      setManualCallbackInput("");
+      await invalidateAll();
+    }
+  }
+
+  function handleSaveBrokerUrl() {
+    try {
+      const normalized = normalizeBrokerUrlInput(brokerUrlDraft);
+      setBrokerUrlDraft(normalized);
+      patch({ oauthBrokerUrl: normalized });
+      toast.show(t.settingsBrokerSaved, { variant: "success" });
+    } catch (err) {
+      toast.error(formatServerError(err, t));
+    }
+  }
+
+  function handleSaveCallbackUrl() {
+    try {
+      const normalized = normalizeCallbackUrlInput(callbackUrlDraft);
+      setCallbackUrlDraft(normalized);
+      patch({ oauthCallbackUrl: normalized });
+      toast.show(t.settingsCallbackSaved, { variant: "success" });
+    } catch (err) {
+      toast.error(formatServerError(err, t));
     }
   }
 
@@ -254,6 +351,18 @@ export function SettingsAccountsTab({
               }}
             >
               {connected ? t.accountsConnected : t.accountsDisconnected}
+            </Text>
+          </View>
+          <View
+            style={{
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: 999,
+              backgroundColor: g.codeBg,
+            }}
+          >
+            <Text style={{ fontSize: 10.5, fontWeight: "600", color: g.textSecondary }}>
+              {t.accountsAuthStrategyLabel}: {strategyLabel}
             </Text>
           </View>
           <View style={{ flex: 1 }} />
@@ -507,7 +616,9 @@ export function SettingsAccountsTab({
               }}
             >
               <Text style={{ fontSize: 12, color: g.textPrimary, fontWeight: "600" }}>
-                {t.settingsOAuthWaiting}
+                {auth.waitingSession.strategy === "broker"
+                  ? t.authBrokerWaitingTitle
+                  : t.settingsOAuthWaiting}
               </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Pressable
@@ -531,36 +642,52 @@ export function SettingsAccountsTab({
                   <Text style={{ fontSize: 12, color: g.textPrimary }}>{t.authCancelLogin}</Text>
                 </Pressable>
               </View>
-              <View style={{ borderTopWidth: 1, borderTopColor: g.border, paddingTop: 8, gap: 6 }}>
+              {auth.waitingSession.strategy === "broker" ? (
                 <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
-                  {t.authRemoteHint}
+                  {t.authBrokerWaitingDesc}
                 </Text>
-                <TextInput
-                  value={manualCallbackInput}
-                  onChangeText={setManualCallbackInput}
-                  placeholder={t.authManualPlaceholder}
-                  placeholderTextColor={g.textSecondary}
-                  style={{
-                    ...inputStyle,
-                    minHeight: 56,
-                    textAlignVertical: "top",
-                    fontFamily: "monospace",
-                  }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={!manualCallbackInput.trim() || auth.manualCompleting}
-                  onPress={() => void handleSubmitManualCallback()}
-                  style={[
-                    primaryBtnStyle,
-                    !manualCallbackInput.trim() || auth.manualCompleting ? { opacity: 0.5 } : null,
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
-                    {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+              ) : (
+                <View style={{ borderTopWidth: 1, borderTopColor: g.border, paddingTop: 8, gap: 6 }}>
+                  <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
+                    {t.authRemoteHint}
                   </Text>
-                </Pressable>
-              </View>
+                  <TextInput
+                    value={manualCallbackInput}
+                    onChangeText={handleManualCallbackInputChange}
+                    placeholder={t.authManualPlaceholder}
+                    placeholderTextColor={g.textSecondary}
+                    style={{
+                      ...inputStyle,
+                      minHeight: 56,
+                      textAlignVertical: "top",
+                      fontFamily: "monospace",
+                    }}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={auth.manualCompleting}
+                    onPress={() => void handlePasteFromClipboard()}
+                    style={[btnStyle, auth.manualCompleting ? { opacity: 0.5 } : null]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: g.docsBlueDark }}>
+                      {t.authPasteFromClipboard}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={!manualCallbackInput.trim() || auth.manualCompleting}
+                    onPress={() => void handleSubmitManualCallback()}
+                    style={[
+                      primaryBtnStyle,
+                      !manualCallbackInput.trim() || auth.manualCompleting ? { opacity: 0.5 } : null,
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: g.textOnPrimary }}>
+                      {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
               {auth.loopbackError ? (
                 <Text style={{ fontSize: 11.5, color: g.googleRed }}>
                   {formatServerError(auth.loopbackError, t)}
@@ -598,6 +725,78 @@ export function SettingsAccountsTab({
           <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
             {t.accountsAdvancedHint}
           </Text>
+
+          <View
+            style={{
+              padding: 14,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: g.border,
+              backgroundColor: g.paperBg,
+              gap: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+              {t.settingsBrokerCardTitle}
+            </Text>
+            <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
+              {t.settingsBrokerCardHint}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TextInput
+                value={brokerUrlDraft}
+                onChangeText={setBrokerUrlDraft}
+                placeholder={t.settingsBrokerPlaceholder}
+                placeholderTextColor={g.textSecondary}
+                style={{ ...inputStyle, flex: 1, fontFamily: "monospace" }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleSaveBrokerUrl}
+                style={btnStyle}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+                  {t.commonSave}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View
+            style={{
+              padding: 14,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: g.border,
+              backgroundColor: g.paperBg,
+              gap: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: g.textPrimary }}>
+              {t.settingsCallbackCardTitle}
+            </Text>
+            <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
+              {t.settingsCallbackCardHint}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TextInput
+                value={callbackUrlDraft}
+                onChangeText={setCallbackUrlDraft}
+                placeholder={t.settingsCallbackPlaceholder}
+                placeholderTextColor={g.textSecondary}
+                style={{ ...inputStyle, flex: 1, fontFamily: "monospace" }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleSaveCallbackUrl}
+                style={btnStyle}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: "600", color: g.textPrimary }}>
+                  {t.commonSave}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
 
           <View
             style={{

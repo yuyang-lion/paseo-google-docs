@@ -1,8 +1,8 @@
-# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.1.0）
+# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.2.0）
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **架构版本** | v0.1.0（多账号 OAuth 引擎 + 读写分级权限守卫 + 原生 `@drive` 上下文源 + 5-Tab 插件中心） |
+| **架构版本** | v0.2.0（产品级无感跨端 OAuth 架构：无状态 HTTPS Broker 三轨引擎 + 自定义 HTTPS 回调 + 远程零点击剪贴板自动捕获 + 参考级 `broker/` 服务） |
 | **软件架构师** | Neon |
 | **研发实现** | 高级研发工程师 |
 | **交互原型** | [docs/prototype-v0.1.0.html](./prototype-v0.1.0.html) |
@@ -67,16 +67,17 @@ flowchart TB
 ### 2.1 共享层（`shared/`）
 | 模块 | 职责 |
 | :--- | :--- |
-| `shared/settings.ts` | Host Settings Schema（`version: 7`）：在 v6 基础上新增 `oauthScopeMode`（`"full" \| "minimal"`，默认 `"full"`）以及 4 项 Agent 写权限开关 `permCreate` / `permEdit` / `permComment` / `permShare`（均默认 `true`）；100% 向后兼容 v3/v4/v5/v6 旧配置 |
-| `shared/rpc.ts` | 全部 Zod RPC 契约：新增多账号管理 RPC（`accountsListRpc`、`accountSwitchRpc`、`accountLabelRpc`、`accountRemoveRpc`）、`oauthLoopbackStartRpc` 支持可选 `scopeMode`、原生 `@drive` 附件检索 `searchDriveAttachmentsRpc`（输出 `PluginAttachmentSearchPayloadSchema`） |
-| `shared/errors.ts` | 跨 RPC 错误协议 `[GDOCS_ERR:<CODE>|<JSON>]`：新增 `ERR_ACCOUNT_NOT_FOUND`、`ERR_AGENT_PERMISSION_DENIED` |
+| `shared/settings.ts` | Host Settings Schema（`version: 8`）：在 v7 基础上新增 `oauthBrokerUrl`（默认 `""`，支持 `PASEO_GDOCS_OAUTH_BROKER_URL`）与 `oauthCallbackUrl`（默认 `""`，支持 `PASEO_GDOCS_OAUTH_CALLBACK_URL`）；100% 向后兼容 v3–v7 旧配置 |
+| `shared/rpc.ts` | 全部 Zod RPC 契约：`oauthLoopbackStartRpc` 新增返回 `strategy: "broker" \| "custom_callback" \| "loopback"` 与 `state`；`accountsListRpc` 新增 `oauthAuthStrategy`、`oauthBrokerConfigured`、`effectiveCallbackUrl` |
+| `shared/errors.ts` | 跨 RPC 错误协议 `[GDOCS_ERR:<CODE>|<JSON>]`：新增 `ERR_OAUTH_BROKER_INVALID_URL`、`ERR_OAUTH_BROKER_REQUEST_FAILED`、`ERR_OAUTH_CALLBACK_URL_INVALID` |
 
 ### 2.2 服务端（`server/`）
 | 模块 | 职责 |
 | :--- | :--- |
 | `http-client.ts` | 纯 Node.js HTTPS 客户端，支持 `HTTP_PROXY`/`HTTPS_PROXY` 鉴权 CONNECT 隧道与 `throwOnHttpError` |
-| `oauth-loopback.ts` | RFC 8252 回环控制器：`127.0.0.1` 随机/固定端口、PKCE `S256`、`state` 校验、远程手动粘贴解析、双语回调页；导出 `GOOGLE_OAUTH_SCOPES`（完整）与 `GOOGLE_OAUTH_MINIMAL_SCOPES`（`drive.file` + `userinfo.email`）及 `resolveOAuthScopes(scopeMode)` |
-| `google-auth.ts` | `GoogleAuthManager`（v0.1.0 多账号引擎）：以 `0600` 持久化 `oauth-accounts.json`（自动无缝迁移旧版 `oauth-token.json`），支持多账号 upsert / `listAccounts` / `switchAccount` / `setAccountLabel` / `removeAccount`；解析 OAuth Client 优先级 `自定义文件 > 环境变量 PASEO_GDOCS_OAUTH_CLIENT_ID > 未配置`；`invalid_grant` 仅清理对应失效账号并自动降级或回登录页 |
+| `oauth-loopback.ts` | RFC 8252 回环控制器：`127.0.0.1` 随机/固定端口、PKCE `S256`、`state` 校验、远程手动粘贴解析、双语回调页；v0.2.0 新增可选 `customRedirectUri`（支持自定义公网 `https://` 回调 URL 或自动识别 `web` OAuth Client 的 `https://` 回调，同时监听本地固定端口供反代/Tunnel 转发） |
+| `oauth-broker.ts` | **v0.2.0 无状态 OAuth Broker 客户端**：零第三方依赖（纯 `httpRequest`），实现 `startBrokerSession`（本地生成 `codeVerifier/codeChallenge` + `ticketSecret/ticketSecretHash`，调 `POST /v1/google/ticket`）、`pollBrokerSession`（出站调 `POST /v1/google/claim` 单次换 Token）、`refreshBrokerToken`（调 `POST /v1/google/refresh`）；Broker 永不存储用户 Token，插件永不持有 Broker 的 `client_secret` |
+| `google-auth.ts` | `GoogleAuthManager`（v0.2.0 三轨多账号引擎）：按 `Broker > Custom HTTPS Callback > Local Loopback` 自动编排登录策略；`oauth-accounts.json` 账号记录支持 `authProvider: "local" \| "broker"` 与可选 `brokerUrl`，按账号来源自动路由 Token 刷新（本地直连 Google vs Broker 无状态刷新），并完整保留多账号、标签、秒切与 `invalid_grant` 单账号自愈 |
 | `health-check.ts` | 并行探测四大 API 连通性与延迟，提取未启用服务的 GCP 启用链接（`classifyApiProbeResult`） |
 | `drive-utils.ts` | MIME 分类（`pdf`/`image`/`office`/`other` 等）、ID 提取、分页（默认 80、上限 100）与排序（`size → quotaBytesUsed`，`fullText` 搜索自动省略 `orderBy`）、Service Account 0 GB 配额错误映射 |
 | `docs-parser.ts` | Docs JSON → 文本/Markdown；`inspectDocRichContent` 富元素检测 |
@@ -95,7 +96,7 @@ flowchart TB
 | :--- | :--- |
 | `index.client.tsx` | 注册 Screen / Sidebar / WorkspacePanel / SettingsScreen / CommandCenter / `/gdocs`，并通过 `client.addAttachmentSource(defineAttachmentSource({ id: "drive", ... }))` 注册原生 `@drive` 上下文源 |
 | `google-drive-panel.tsx` | 状态路由（AuthGate / DriveBrowser / DocEditorView / FilePreviewView），同步 `tab.setTitle` 与 `tab.setModified` |
-| `use-google-auth-flow.ts` / `google-auth-gate.tsx` | 共享认证 Hook 与登录页（支持 `scopeMode` 选择 + OAuth 多账号 + Service Account） |
+| `use-google-auth-flow.ts` / `oauth-clipboard.ts` / `google-auth-gate.tsx` | 共享认证 Hook 与登录页：v0.2.0 新增 `oauth-clipboard.ts`（`extractMatchingOAuthCallback` 严格匹配当前 `state` 与 `code`）；等待回环授权时监听 `window focus` / `visibilitychange` 静默读取剪贴板自动秒登 + 输入框粘贴自动提交 + 一键「从剪贴板读取并完成登录」按钮；Broker 模式下隐藏粘贴兜底框并展示简洁全自动等待态 |
 | `google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` + `drive-prefs.ts` | Drive 浏览器（`useInfiniteQuery` 分页、偏好持久化、批量多选、拖拽上传、共享；右上角账号菜单支持多账号一键秒切与标签显示） |
 | `google-doc-editor-view.tsx` + `doc-*.tsx` + `draft-storage.ts` | 文档编辑容器：A4 画布、预览、草稿（800 ms 防抖、7 天 TTL）、查找替换、大纲、版本历史、评论、导出 |
 | `sheet-editor.tsx` + `sheet-csv.ts` | Sheets 网格编辑与 CSV/TSV 序列化 |
@@ -104,31 +105,56 @@ flowchart TB
 | `error-i18n.ts` / `i18n.ts` / `web.tsx` | 错误码本地化、双语字典、剪贴板与 Blob 下载工具 |
 | `settings-screen.tsx` + `settings-accounts-tab.tsx` + `settings-permissions-tab.tsx` | Antigravity 风格 5-Tab 插件管理中心：`Overview`（快捷提示、`/gdocs`、语言、默认目录、API 体检）/ `Accounts`（多账号、`Add account`、`Add label`、`Domains`、`Scopes`、Scope 模式、高级自定义凭据与 Service Account 折叠区）/ `Tools (12)` / `Permissions`（`Allowed by you` 可撤销卡片 + `Included with plugin` 只读说明）/ `Context Providers (1)`（`@drive` 状态） |
 
+### 2.4 参考级独立 OAuth Broker（`broker/`，零运行时依赖）
+| 模块 | 职责 |
+| :--- | :--- |
+| `broker/core.ts` | 平台无关纯 TypeScript 核心（`createOAuthBrokerHandler` + `MemoryTicketStore`）：`GET /health`、`POST /v1/google/ticket`（5 分钟 TTL）、`GET /v1/google/callback`（60 秒单次 `code` + Material 3 双语 `✓ 登录成功` 页）、`POST /v1/google/claim`（`ticketSecret` SHA-256 恒时校验 + 单次消费即删 + PKCE + `GOOGLE_CLIENT_SECRET` 换 Token 与拉取邮箱）、`POST /v1/google/refresh`（无状态刷新） |
+| `broker/worker.ts` | Cloudflare Workers 入口（附 `broker/wrangler.toml.example`） |
+| `broker/node-server.ts` | 独立 Node.js HTTP 服务入口（配合 Nginx / Caddy / Tailscale Funnel 一键自托管） |
+| `broker/README.md` | 双语部署与 Google Cloud Console 配置指南 |
+
 ## 3. 关键流程
 
-### 3.1 OAuth 2.0 回环登录
+### 3.1 产品级三轨 OAuth 2.0 登录流程
 ```mermaid
 sequenceDiagram
     participant U as 用户
-    participant C as Paseo 客户端
-    participant S as 插件服务端
+    participant C as Paseo 客户端 (macOS/Web)
+    participant S as 插件服务端 (本地或远程 Linux)
+    participant K as HTTPS OAuth Broker (可选)
     participant B as 系统浏览器
     participant G as Google
     U->>C: 点击「登录」
-    C->>S: 请求授权 URL
-    S->>S: 生成 PKCE verifier/challenge 与 state，监听 127.0.0.1
-    S-->>C: 授权 URL
-    C->>B: 打开授权页
-    B->>G: 用户同意
-    G-->>B: 重定向 127.0.0.1?code&state
-    B->>S: 回调请求
-    S->>S: 校验 state，释放端口
-    S->>G: code + code_verifier 换取 Token
-    G-->>S: access / refresh token
-    S->>S: 0600 落盘，清除 .signed-out
-    S-->>C: 登录成功
+    alt 轨道 1：已配置 OAuth Broker URL
+        C->>S: oauthLoopbackStartRpc
+        S->>S: 生成 PKCE verifier/challenge + ticketSecret/Hash
+        S->>K: POST /v1/google/ticket
+        K-->>S: { ticketId, authUrl }
+        S-->>C: { sessionId, authUrl, strategy: "broker" }
+        C->>B: 打开 authUrl
+        B->>G: 用户授权
+        G-->>B: 重定向 https://broker/v1/google/callback?state&code
+        B->>K: 提交 code
+        K-->>B: Material 3 「✓ 登录成功」页面
+        S->>K: 出站轮询 POST /v1/google/claim (ticketSecret + codeVerifier)
+        K->>G: code + code_verifier + client_secret 换 Token
+        G-->>K: access / refresh token + email
+        K-->>S: 返回 Token 并立即销毁 ticket
+        S->>S: 0600 写入 oauth-accounts.json (authProvider: "broker")
+        S-->>C: 登录成功
+    else 轨道 2/3：自定义 HTTPS 回调 或 本地 Loopback
+        C->>S: oauthLoopbackStartRpc
+        S->>S: 生成 PKCE + state，监听 127.0.0.1（可选公网 HTTPS redirectUri）
+        S-->>C: { sessionId, authUrl, state, strategy }
+        C->>B: 打开授权页
+        B->>G: 用户授权
+        G-->>B: 重定向回调 URL
+        Note over C,B: 若远程无隧道：复制链接切回 Paseo 自动捕获剪贴板或粘贴即自动提交
+        S->>G: code + code_verifier 换取 Token
+        S->>S: 0600 落盘，清除 .signed-out
+        S-->>C: 登录成功
+    end
 ```
-远程服务端：用户将浏览器地址栏回调 URL 粘贴回客户端，由服务端以同样的 `state` 校验解析；或配置固定端口配合 `ssh -L`。
 
 ### 3.2 文档保存（乐观锁 + 富文本保护）
 1. 打开文档时记录 `revisionId` 与富元素检测结果（`inspectDocRichContent`）。

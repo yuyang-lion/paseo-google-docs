@@ -4,7 +4,7 @@ import { z } from "zod";
 export const pluginSettings = defineSettings({
   id: "google-docs",
   scope: "host",
-  version: 7,
+  version: 8,
   schema: z.object({
     // ===== v6：界面语言与远程回环端口 =====
     uiLanguage: z.enum(["auto", "zh-CN", "en"]).default("auto"),
@@ -16,6 +16,10 @@ export const pluginSettings = defineSettings({
     permEdit: z.boolean().default(true),
     permComment: z.boolean().default(true),
     permShare: z.boolean().default(true),
+
+    // ===== v8：跨端无感 OAuth（Broker 与自定义公网回调） =====
+    oauthBrokerUrl: z.string().default(""),
+    oauthCallbackUrl: z.string().default(""),
 
     // ===== 保留兼容：后台 Agent 工具与认证凭证配置 =====
     serviceAccountPath: z.string().default("~/.config/google-docs-mcp/service-account.json"),

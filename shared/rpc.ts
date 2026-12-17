@@ -20,6 +20,9 @@ export type CreatableFileKind = z.infer<typeof creatableKindSchema>;
 export const oauthScopeModeSchema = z.enum(["full", "minimal"]);
 export type OAuthScopeMode = z.infer<typeof oauthScopeModeSchema>;
 
+export const oauthAuthStrategySchema = z.enum(["broker", "custom_callback", "loopback"]);
+export type OAuthAuthStrategy = z.infer<typeof oauthAuthStrategySchema>;
+
 export const googleAccountSummarySchema = z.object({
   id: z.string(),
   email: z.string(),
@@ -357,6 +360,9 @@ export const accountsListRpc = defineRpc({
     serviceAccountPresent: z.boolean(),
     serviceAccountEmail: z.string().nullable(),
     oauthClientSource: z.enum(["custom", "builtin", "none"]),
+    oauthAuthStrategy: oauthAuthStrategySchema,
+    oauthBrokerConfigured: z.boolean(),
+    effectiveCallbackUrl: z.string().nullable(),
   }),
 });
 
@@ -398,6 +404,8 @@ export const oauthLoopbackStartRpc = defineRpc({
     sessionId: z.string(),
     authUrl: z.string(),
     redirectUri: z.string(),
+    state: z.string(),
+    strategy: oauthAuthStrategySchema,
   }),
 });
 

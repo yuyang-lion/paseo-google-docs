@@ -2,6 +2,7 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 import {
   oauthLoopbackCancelRpc,
   oauthLoopbackCompleteRpc,
@@ -10,17 +11,35 @@ import {
   resumeServiceAccountRpc,
   saveCredentialsRpc,
   signOutRpc,
+  type OAuthAuthStrategy,
   type OAuthScopeMode,
 } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
 import { getStrings, resolveLocale } from "./i18n";
+import { extractMatchingOAuthCallback } from "./oauth-clipboard";
 import { openExternal } from "./web";
 
 export interface GoogleAuthFlowSession {
   sessionId: string;
   authUrl: string;
   redirectUri: string;
+  strategy: OAuthAuthStrategy;
+  state: string;
+}
+
+async function readClipboardTextSafe(): Promise<string | null> {
+  const globals = globalThis as unknown as {
+    navigator?: { clipboard?: { readText?: () => Promise<string> } };
+  };
+  try {
+    const readText = globals.navigator?.clipboard?.readText;
+    if (typeof readText !== "function") return null;
+    const text = await readText();
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface GoogleAuthFlowCallbacks {
@@ -60,6 +79,8 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
   cancelRef.current = cancelLoopbackRpc;
   const waitingSessionRef = useRef(waitingSession);
   waitingSessionRef.current = waitingSession;
+  const manualCompletingRef = useRef(false);
+  const autoSubmittedRef = useRef<string | null>(null);
 
   const invalidateAll = async () => {
     await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
@@ -135,6 +156,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
     setLaunching(true);
     try {
       const res = await startLoopbackRpc(scopeMode ? { scopeMode } : {});
+      autoSubmittedRef.current = null;
       setWaitingSession(res);
       await openExternal(res.authUrl);
       return { ok: true };
@@ -149,6 +171,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
   }
 
   function cancelLoopback(): void {
+    autoSubmittedRef.current = null;
     setWaitingSession(null);
     setLoopbackError(null);
     void cancelLoopbackRpc({}).catch(() => {});
@@ -156,16 +179,19 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
 
   async function submitManualCallback(rawInput: string): Promise<boolean> {
     const value = rawInput.trim();
-    if (!waitingSession || !value) {
-      toast.error(t.authToastManualNeedInput);
+    const session = waitingSessionRef.current;
+    if (!session || !value || manualCompletingRef.current) {
+      if (!session || !value) toast.error(t.authToastManualNeedInput);
       return false;
     }
+    manualCompletingRef.current = true;
     setManualCompleting(true);
     try {
       const res = await completeLoopbackManualRpc({
-        sessionId: waitingSession.sessionId,
+        sessionId: session.sessionId,
         callbackUrlOrCode: value,
       });
+      autoSubmittedRef.current = null;
       setWaitingSession(null);
       setLoopbackError(null);
       toast.show(
@@ -183,9 +209,80 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
       toast.error(message);
       return false;
     } finally {
+      manualCompletingRef.current = false;
       setManualCompleting(false);
     }
   }
+
+  async function pasteFromClipboardAndComplete(): Promise<boolean> {
+    const session = waitingSessionRef.current;
+    if (!session) {
+      toast.show(tRef.current.authClipboardNoMatch, { variant: "info" });
+      return false;
+    }
+    const text = await readClipboardTextSafe();
+    if (!text) {
+      toast.show(tRef.current.authClipboardNoMatch, { variant: "info" });
+      return false;
+    }
+    const matched = extractMatchingOAuthCallback(text, session.state);
+    if (!matched) {
+      toast.show(tRef.current.authClipboardNoMatch, { variant: "info" });
+      return false;
+    }
+    return submitManualCallback(matched);
+  }
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const session = waitingSession;
+    if (!session || session.strategy === "broker") return;
+    const globals = globalThis as unknown as {
+      window?: {
+        addEventListener?: (type: string, listener: () => void) => void;
+        removeEventListener?: (type: string, listener: () => void) => void;
+      };
+      document?: {
+        visibilityState?: string;
+        addEventListener?: (type: string, listener: () => void) => void;
+        removeEventListener?: (type: string, listener: () => void) => void;
+      };
+    };
+    const win = globals.window;
+    const doc = globals.document;
+    if (typeof win?.addEventListener !== "function") return;
+    let cancelled = false;
+
+    const tryAutoCapture = async () => {
+      if (cancelled) return;
+      if (manualCompletingRef.current) return;
+      if (autoSubmittedRef.current === session.sessionId) return;
+      const text = await readClipboardTextSafe();
+      if (cancelled || !text) return;
+      const matched = extractMatchingOAuthCallback(text, session.state);
+      if (!matched) return;
+      if (autoSubmittedRef.current === session.sessionId) return;
+      autoSubmittedRef.current = session.sessionId;
+      const ok = await submitManualCallback(matched);
+      if (!ok) autoSubmittedRef.current = null;
+    };
+
+    const onFocus = () => {
+      void tryAutoCapture();
+    };
+    const onVisibility = () => {
+      const state = doc?.visibilityState;
+      if (!state || state === "visible") void tryAutoCapture();
+    };
+
+    win.addEventListener("focus", onFocus);
+    doc?.addEventListener?.("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      win.removeEventListener?.("focus", onFocus);
+      doc?.removeEventListener?.("visibilitychange", onVisibility);
+    };
+  }, [waitingSession?.sessionId, waitingSession?.strategy, waitingSession?.state]);
 
   const saveOAuthClientMutation = useMutation({
     mutationFn: (jsonText: string) =>
@@ -256,6 +353,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
     loopbackError,
     startLoopback,
     submitManualCallback,
+    pasteFromClipboardAndComplete,
     cancelLoopback,
     saveOAuthClientMutation,
     saveServiceAccountMutation,

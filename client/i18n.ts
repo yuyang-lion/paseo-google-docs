@@ -687,6 +687,28 @@ const en = {
     "Google Docs, Sheets, Slides, Markdown, PDF (with title, ID, URL and content attached automatically)",
   contextHint: "Try typing @drive in a Paseo chat composer to attach a cloud document.",
 
+  authPasteFromClipboard: "Paste from clipboard & finish",
+  authClipboardNoMatch:
+    "No matching OAuth callback URL for this sign-in was found in the clipboard.",
+  authBrokerWaitingTitle: "Broker sign-in in progress — finish authorization in your browser",
+  authBrokerWaitingDesc:
+    "This remote-friendly flow exposes no local callback port and never stores a client secret on this machine. Paseo completes sign-in automatically.",
+
+  accountsAuthStrategyLabel: "Sign-in mode",
+  accountsStrategyBroker: "Broker auto sign-in",
+  accountsStrategyCustomCallback: "Custom HTTPS callback",
+  accountsStrategyLoopback: "Local loopback",
+  settingsBrokerCardTitle: "OAuth Broker URL",
+  settingsBrokerCardHint:
+    "Stateless HTTPS OAuth Broker for remote / NAT environments. Leave blank to use local loopback or a custom callback.",
+  settingsBrokerPlaceholder: "https://oauth-broker.example.com",
+  settingsBrokerSaved: "OAuth Broker URL saved",
+  settingsCallbackCardTitle: "Custom public HTTPS callback URL",
+  settingsCallbackCardHint:
+    "Must match an authorized redirect URI in Google Cloud Console (reverse proxy / Tunnel).",
+  settingsCallbackPlaceholder: "https://paseo.example.com/oauth/callback",
+  settingsCallbackSaved: "Callback URL saved",
+
   errorUnknown: "Unknown error",
   "errorCode_ERR_OAUTH_CLIENT_INVALID":
     "Invalid OAuth client JSON: missing client_id or client_secret.",
@@ -752,6 +774,11 @@ const en = {
   "errorCode_ERR_ACCOUNT_NOT_FOUND": "The selected Google account was not found.",
   "errorCode_ERR_AGENT_PERMISSION_DENIED":
     'Permission "{permission}" is disabled in Google Docs & Drive → Permissions. Enable it in settings to allow the Agent to run this action.',
+  "errorCode_ERR_OAUTH_BROKER_INVALID_URL":
+    "Invalid OAuth Broker URL. Use an https:// URL (or http://127.0.0.1 / http://localhost for local development).",
+  "errorCode_ERR_OAUTH_BROKER_REQUEST_FAILED": "OAuth Broker request failed: {error}",
+  "errorCode_ERR_OAUTH_CALLBACK_URL_INVALID":
+    "Invalid OAuth callback URL. Use an https:// URL or http://127.0.0.1 / http://localhost.",
 } as const;
 
 export type Strings = { [K in keyof typeof en]: string };
@@ -1394,6 +1421,27 @@ const zh: Strings = {
     "Google Docs、Sheets、Slides、Markdown、PDF（自动附带标题、ID、URL 与摘要正文）",
   contextHint: "在 Paseo 对话输入框输入 @drive 即可挂载云端文档。",
 
+  authPasteFromClipboard: "从剪贴板读取并完成登录",
+  authClipboardNoMatch: "剪贴板中未检测到匹配当前登录的 OAuth 回调链接。",
+  authBrokerWaitingTitle: "Broker 自动登录进行中，请在浏览器完成授权",
+  authBrokerWaitingDesc:
+    "该模式无需暴露本地回调端口，也不在本机保存 client secret，授权完成后 Paseo 会自动完成登录。",
+
+  accountsAuthStrategyLabel: "登录模式",
+  accountsStrategyBroker: "Broker 自动登录",
+  accountsStrategyCustomCallback: "自定义 HTTPS 回调",
+  accountsStrategyLoopback: "本地回环",
+  settingsBrokerCardTitle: "OAuth Broker URL",
+  settingsBrokerCardHint:
+    "用于远程 / NAT 环境的无状态 HTTPS OAuth Broker；留空则使用本地回环或自定义回调。",
+  settingsBrokerPlaceholder: "https://oauth-broker.example.com",
+  settingsBrokerSaved: "已保存 OAuth Broker URL",
+  settingsCallbackCardTitle: "自定义公网 HTTPS 回调 URL",
+  settingsCallbackCardHint:
+    "需与 Google Cloud Console 中已授权的重定向 URI 一致（反向代理 / Tunnel）。",
+  settingsCallbackPlaceholder: "https://paseo.example.com/oauth/callback",
+  settingsCallbackSaved: "已保存自定义回调 URL",
+
   errorUnknown: "未知错误",
   "errorCode_ERR_OAUTH_CLIENT_INVALID":
     "OAuth 客户端 JSON 无效：缺少 client_id 或 client_secret。",
@@ -1452,6 +1500,11 @@ const zh: Strings = {
   "errorCode_ERR_ACCOUNT_NOT_FOUND": "未找到所选的 Google 账号。",
   "errorCode_ERR_AGENT_PERMISSION_DENIED":
     '权限 "{permission}" 已在「Google Docs & Drive → 权限」中被关闭。请在设置中启用后再让 Agent 执行此操作。',
+  "errorCode_ERR_OAUTH_BROKER_INVALID_URL":
+    "OAuth Broker URL 无效：请使用 https:// 地址（本地开发可使用 http://127.0.0.1 或 http://localhost）。",
+  "errorCode_ERR_OAUTH_BROKER_REQUEST_FAILED": "OAuth Broker 请求失败：{error}",
+  "errorCode_ERR_OAUTH_CALLBACK_URL_INVALID":
+    "OAuth 回调 URL 无效：请使用 https:// 地址，或本地开发使用的 http://127.0.0.1 / http://localhost。",
 };
 
 export function getStrings(locale: UILocale): Strings {

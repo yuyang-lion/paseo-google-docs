@@ -10,8 +10,13 @@ import os from "node:os";
 import path from "node:path";
 import type { GoogleDocsSettings } from "../shared/settings";
 import { createCodedError } from "../shared/errors";
-import type { GoogleAccountSummary } from "../shared/rpc";
+import type { GoogleAccountSummary, OAuthAuthStrategy } from "../shared/rpc";
 import { httpRequest } from "./http-client";
+import {
+  OAuthBrokerController,
+  refreshBrokerAccessToken,
+  type BrokerSignInResult,
+} from "./oauth-broker";
 import {
   GOOGLE_OAUTH_MINIMAL_SCOPES,
   GOOGLE_OAUTH_SCOPES,
@@ -33,6 +38,7 @@ export {
   generatePkcePair,
   parseLoopbackManualInput,
   resolveOAuthScopes,
+  validateOAuthCallbackUrl,
 } from "./oauth-loopback";
 export type {
   OAuthLoopbackExchangeInput,
@@ -82,6 +88,8 @@ interface OAuthAccountRecord {
   scopeMode: OAuthScopeMode;
   scopes: string[];
   refreshToken: string;
+  authProvider?: "local" | "broker";
+  brokerUrl?: string;
   accessToken?: string;
   expiresAt?: number;
   addedAt: string;
@@ -202,6 +210,10 @@ function normalizeAccount(raw: Partial<OAuthAccountRecord>, index: number): OAut
         ? raw.scopes.filter((scope): scope is string => typeof scope === "string")
         : resolveOAuthScopes(scopeMode),
     refreshToken: typeof raw.refreshToken === "string" ? raw.refreshToken : "",
+    authProvider: raw.authProvider === "broker" ? "broker" : "local",
+    ...(typeof raw.brokerUrl === "string" && raw.brokerUrl.trim()
+      ? { brokerUrl: raw.brokerUrl.trim() }
+      : {}),
     ...(typeof raw.accessToken === "string" ? { accessToken: raw.accessToken } : {}),
     ...(typeof raw.expiresAt === "number" ? { expiresAt: raw.expiresAt } : {}),
     addedAt:
@@ -233,6 +245,7 @@ export class GoogleAuthManager {
   private signedOutMarkerLoaded = false;
   private accounts: OAuthAccountRecord[] | null = null;
   private readonly loopback: OAuthLoopbackController;
+  private readonly broker: OAuthBrokerController;
 
   constructor(
     private readonly getSettings: () => GoogleDocsSettings,
@@ -253,6 +266,12 @@ export class GoogleAuthManager {
       exchangeCode: async (input) => {
         const identity = await this.exchangeLoopbackToken(input);
         return { identity };
+      },
+    });
+    this.broker = new OAuthBrokerController({
+      timeoutMs: options.loopbackTimeoutMs,
+      onCompleted: async (result) => {
+        await this.persistBrokerAccount(result);
       },
     });
   }
@@ -312,6 +331,44 @@ export class GoogleAuthManager {
       oauthTokenPath,
       oauthAccountsPath: path.join(path.dirname(oauthTokenPath), OAUTH_ACCOUNTS_FILE_NAME),
     };
+  }
+
+  private effectiveBrokerUrl(): string {
+    const settings = this.getSettings();
+    return (
+      (settings.oauthBrokerUrl ?? "").trim() ||
+      (process.env.PASEO_GDOCS_OAUTH_BROKER_URL ?? "").trim() ||
+      ""
+    );
+  }
+
+  private async effectiveCallbackUrl(): Promise<string> {
+    const settings = this.getSettings();
+    const configured = (settings.oauthCallbackUrl ?? "").trim();
+    if (configured) return configured;
+    const fromEnv = (process.env.PASEO_GDOCS_OAUTH_CALLBACK_URL ?? "").trim();
+    if (fromEnv) return fromEnv;
+    const raw = await readJsonFile<OAuthClientJson>(this.resolvePaths().oauthClientPath);
+    const first = raw?.web?.redirect_uris?.[0]?.trim();
+    if (!first) return "";
+    try {
+      const parsed = new URL(first);
+      const local =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "::1" ||
+        parsed.hostname === "[::1]";
+      if (parsed.protocol === "https:" && parsed.hostname && !local) {
+        return first;
+      }
+    } catch {}
+    return "";
+  }
+
+  private async resolveAuthStrategy(): Promise<OAuthAuthStrategy> {
+    if (this.effectiveBrokerUrl()) return "broker";
+    if (await this.effectiveCallbackUrl()) return "custom_callback";
+    return "loopback";
   }
 
   private async resolveOAuthClient(): Promise<{
@@ -403,6 +460,7 @@ export class GoogleAuthManager {
         scopeMode: "full",
         scopes: [...GOOGLE_OAUTH_SCOPES],
         refreshToken: legacyToken.refresh_token,
+        authProvider: "local",
         ...(legacyToken.access_token ? { accessToken: legacyToken.access_token } : {}),
         ...(typeof legacyToken.expires_at === "number"
           ? { expiresAt: legacyToken.expires_at }
@@ -424,7 +482,7 @@ export class GoogleAuthManager {
   }
 
   private authFingerprint(paths: ReturnType<GoogleAuthManager["resolvePaths"]>): string {
-    return `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}|${process.env.PASEO_GDOCS_OAUTH_CLIENT_ID ?? ""}`;
+    return `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}|${process.env.PASEO_GDOCS_OAUTH_CLIENT_ID ?? ""}|${this.effectiveBrokerUrl()}|${process.env.PASEO_GDOCS_OAUTH_CALLBACK_URL ?? ""}`;
   }
 
   private buildRefreshForm(input: {
@@ -524,12 +582,35 @@ export class GoogleAuthManager {
     // Priority 1: Active OAuth 2.0 account from multi-account storage
     const accounts = await this.ensureAccountsLoaded();
     const resolvedClient = await this.resolveOAuthClient();
+    const effectiveBroker = this.effectiveBrokerUrl();
     let active = this.getActiveAccount(accounts);
 
-    if (active && resolvedClient.client) {
-      const client = resolvedClient.client;
-      while (active) {
-        try {
+    while (active) {
+      try {
+        let refreshed: {
+          accessToken: string;
+          expiresIn: number;
+          refreshToken?: string;
+        };
+        if (active.authProvider === "broker") {
+          const brokerUrl = (active.brokerUrl ?? "").trim() || effectiveBroker;
+          if (!brokerUrl) {
+            break;
+          }
+          const result = await refreshBrokerAccessToken({
+            brokerUrl,
+            refreshToken: active.refreshToken,
+          });
+          refreshed = {
+            accessToken: result.accessToken,
+            expiresIn: result.expiresIn,
+            refreshToken: result.refreshToken,
+          };
+        } else {
+          if (!resolvedClient.client) {
+            break;
+          }
+          const client = resolvedClient.client;
           const resp = await httpRequest(TOKEN_URL, {
             method: "POST",
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -539,60 +620,66 @@ export class GoogleAuthManager {
               refreshToken: active.refreshToken,
             }),
           });
-          const refreshed = JSON.parse(resp.body.toString("utf8")) as {
+          const parsed = JSON.parse(resp.body.toString("utf8")) as {
             access_token: string;
             expires_in?: number;
             refresh_token?: string;
           };
-          const expiresAt = now + Number(refreshed.expires_in ?? 3600) * 1000;
-          const updatedAccounts = accounts.map((account) =>
-            account.id === active!.id
-              ? {
-                  ...account,
-                  accessToken: refreshed.access_token,
-                  expiresAt,
-                  ...(refreshed.refresh_token
-                    ? { refreshToken: refreshed.refresh_token }
-                    : {}),
-                }
-              : account,
-          );
-          await this.persistAccounts(updatedAccounts);
-          const updatedActive = updatedAccounts.find((account) => account.id === active!.id);
-          await this.syncCompatToken(updatedActive);
-          const identity = updatedActive?.email || "OAuth 2.0 User";
-          this.cache = {
-            accessToken: refreshed.access_token,
-            expiresAt,
-            mode: "oauth2",
-            identity,
-            keyFingerprint: fingerprint,
+          refreshed = {
+            accessToken: parsed.access_token,
+            expiresIn: Number(parsed.expires_in ?? 3600),
+            refreshToken: parsed.refresh_token,
           };
-          return {
-            accessToken: refreshed.access_token,
-            mode: "oauth2",
-            identity,
-          };
-        } catch (error) {
-          if (!isInvalidGrantError(error)) throw error;
-          const remaining = accounts.filter((account) => account.id !== active!.id);
-          if (remaining.length > 0) {
-            const promoted = normalizeActiveAccounts(
-              remaining.map((account, index) =>
-                index === 0 ? { ...account, active: true } : { ...account, active: false },
-              ),
-            );
-            accounts.splice(0, accounts.length, ...promoted);
-            await this.persistAccounts(accounts);
-            active = this.getActiveAccount(accounts);
-            await this.syncCompatToken(active);
-            continue;
-          }
-          await this.persistAccounts([]);
-          await this.syncCompatToken(undefined);
-          this.invalidateCache();
-          throw createCodedError("ERR_OAUTH_EXPIRED");
         }
+
+        const expiresAt = now + Number(refreshed.expiresIn ?? 3600) * 1000;
+        const updatedAccounts = accounts.map((account) =>
+          account.id === active!.id
+            ? {
+                ...account,
+                accessToken: refreshed.accessToken,
+                expiresAt,
+                ...(refreshed.refreshToken
+                  ? { refreshToken: refreshed.refreshToken }
+                  : {}),
+              }
+            : account,
+        );
+        await this.persistAccounts(updatedAccounts);
+        const updatedActive = updatedAccounts.find((account) => account.id === active!.id);
+        await this.syncCompatToken(updatedActive);
+        const identity = updatedActive?.email || "OAuth 2.0 User";
+        this.cache = {
+          accessToken: refreshed.accessToken,
+          expiresAt,
+          mode: "oauth2",
+          identity,
+          keyFingerprint: fingerprint,
+        };
+        return {
+          accessToken: refreshed.accessToken,
+          mode: "oauth2",
+          identity,
+        };
+      } catch (error) {
+        if (!isInvalidGrantError(error)) throw error;
+        const remaining = accounts.filter((account) => account.id !== active!.id);
+        if (remaining.length > 0) {
+          const promoted = normalizeActiveAccounts(
+            remaining.map((account, index) =>
+              index === 0 ? { ...account, active: true } : { ...account, active: false },
+            ),
+          );
+          accounts.splice(0, accounts.length, ...promoted);
+          await this.persistAccounts(accounts);
+          active = this.getActiveAccount(accounts);
+          await this.syncCompatToken(active);
+          continue;
+        }
+        await this.persistAccounts([]);
+        await this.syncCompatToken(undefined);
+        this.invalidateCache();
+        throw createCodedError("ERR_OAUTH_EXPIRED");
       }
     }
 
@@ -623,6 +710,13 @@ export class GoogleAuthManager {
     );
     const oauthClientPresent = oauthClientSource !== "none";
     const oauthTokenPresent = Boolean(activeOAuth?.refreshToken);
+    const effectiveBroker = this.effectiveBrokerUrl();
+    const activeOAuthReady = Boolean(
+      activeOAuth?.refreshToken &&
+        (activeOAuth.authProvider === "broker"
+          ? Boolean((activeOAuth.brokerUrl ?? "").trim() || effectiveBroker)
+          : oauthClientPresent),
+    );
 
     if (this.signedOut) {
       return {
@@ -637,7 +731,7 @@ export class GoogleAuthManager {
       };
     }
 
-    if (!serviceAccountPresent && !(oauthClientPresent && oauthTokenPresent)) {
+    if (!serviceAccountPresent && !activeOAuthReady) {
       return {
         authenticated: false,
         activeMode: "unconfigured" as const,
@@ -718,6 +812,56 @@ export class GoogleAuthManager {
     };
   }
 
+  private async upsertOAuthAccount(input: {
+    email: string;
+    refreshToken?: string;
+    accessToken: string;
+    expiresIn: number;
+    scopeMode: OAuthScopeMode;
+    scopes: string[];
+    authProvider: "local" | "broker";
+    brokerUrl?: string;
+    legacyRefreshToken?: string;
+  }): Promise<string> {
+    const accounts = await this.ensureAccountsLoaded();
+    const emailValue = input.email.trim() || "OAuth 2.0 User";
+    const emailKey = emailValue.toLowerCase();
+    const existing = accounts.find((account) => account.email.toLowerCase() === emailKey);
+    const refreshToken =
+      input.refreshToken ??
+      existing?.refreshToken ??
+      input.legacyRefreshToken ??
+      "";
+    const now = Date.now();
+
+    const nextAccount: OAuthAccountRecord = {
+      id: existing?.id ?? crypto.randomBytes(8).toString("hex"),
+      email: emailValue,
+      label: existing?.label ?? "",
+      active: true,
+      scopeMode: input.scopeMode,
+      scopes: [...input.scopes],
+      refreshToken,
+      authProvider: input.authProvider,
+      ...(input.authProvider === "broker" && input.brokerUrl
+        ? { brokerUrl: input.brokerUrl }
+        : {}),
+      accessToken: input.accessToken,
+      expiresAt: now + Number(input.expiresIn ?? 3600) * 1000,
+      addedAt: existing?.addedAt ?? new Date().toISOString(),
+    };
+
+    const others = accounts
+      .filter((account) => account.id !== nextAccount.id)
+      .map((account) => ({ ...account, active: false }));
+    const updatedAccounts = [...others, nextAccount];
+    await this.persistAccounts(updatedAccounts);
+    await this.syncCompatToken(nextAccount);
+    await this.persistSignedOut(false);
+    this.invalidateCache();
+    return emailValue;
+  }
+
   private async exchangeLoopbackToken(input: OAuthLoopbackExchangeInput): Promise<string> {
     const formParams = new URLSearchParams({
       code: input.code,
@@ -756,37 +900,38 @@ export class GoogleAuthManager {
 
     const accounts = await this.ensureAccountsLoaded();
     const emailValue = email ?? "OAuth 2.0 User";
-    const emailKey = emailValue.toLowerCase();
-    const existing = accounts.find((account) => account.email.toLowerCase() === emailKey);
-    const legacyToken = existing ? null : await readJsonFile<OAuthTokenJson>(this.resolvePaths().oauthTokenPath);
-    const refreshToken =
-      tokenResp.refresh_token ?? existing?.refreshToken ?? legacyToken?.refresh_token;
+    const existing = accounts.find(
+      (account) => account.email.toLowerCase() === emailValue.toLowerCase(),
+    );
+    const legacyToken = existing
+      ? null
+      : await readJsonFile<OAuthTokenJson>(this.resolvePaths().oauthTokenPath);
     const scopeMode: OAuthScopeMode = input.scopeMode === "minimal" ? "minimal" : "full";
-    const scopes = resolveOAuthScopes(scopeMode);
-    const now = Date.now();
-
-    const nextAccount: OAuthAccountRecord = {
-      id: existing?.id ?? crypto.randomBytes(8).toString("hex"),
+    type PersistInput = Parameters<GoogleAuthManager["upsertOAuthAccount"]>[0];
+    const persistInput: PersistInput = {
       email: emailValue,
-      label: existing?.label ?? "",
-      active: true,
-      scopeMode,
-      scopes,
-      refreshToken: refreshToken ?? "",
+      refreshToken: tokenResp.refresh_token ?? existing?.refreshToken,
+      legacyRefreshToken: legacyToken?.refresh_token,
       accessToken: tokenResp.access_token,
-      expiresAt: now + Number(tokenResp.expires_in ?? 3600) * 1000,
-      addedAt: existing?.addedAt ?? new Date().toISOString(),
+      expiresIn: Number(tokenResp.expires_in ?? 3600),
+      scopeMode,
+      scopes: resolveOAuthScopes(scopeMode),
+      authProvider: "local",
     };
+    return this.upsertOAuthAccount(persistInput);
+  }
 
-    const others = accounts
-      .filter((account) => account.id !== nextAccount.id)
-      .map((account) => ({ ...account, active: false }));
-    const updatedAccounts = [...others, nextAccount];
-    await this.persistAccounts(updatedAccounts);
-    await this.syncCompatToken(nextAccount);
-    await this.persistSignedOut(false);
-    this.invalidateCache();
-    return emailValue;
+  private async persistBrokerAccount(result: BrokerSignInResult): Promise<void> {
+    await this.upsertOAuthAccount({
+      email: result.email,
+      refreshToken: result.refreshToken,
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      scopeMode: result.scopeMode,
+      scopes: result.scopes,
+      authProvider: "broker",
+      brokerUrl: result.brokerUrl,
+    });
   }
 
   async listAccounts(): Promise<GoogleAccountSummary[]> {
@@ -874,6 +1019,9 @@ export class GoogleAuthManager {
     serviceAccountPresent: boolean;
     serviceAccountEmail: string | null;
     oauthClientSource: "custom" | "builtin" | "none";
+    oauthAuthStrategy: OAuthAuthStrategy;
+    oauthBrokerConfigured: boolean;
+    effectiveCallbackUrl: string | null;
   }> {
     await this.loadSignedOutMarker();
     const paths = this.resolvePaths();
@@ -884,21 +1032,34 @@ export class GoogleAuthManager {
     } catch {
       oauthClientSource = "custom";
     }
+    const effectiveBroker = this.effectiveBrokerUrl();
+    const effectiveCallback = await this.effectiveCallbackUrl();
+    const oauthAuthStrategy: OAuthAuthStrategy = effectiveBroker
+      ? "broker"
+      : effectiveCallback
+        ? "custom_callback"
+        : "loopback";
     const accounts = await this.ensureAccountsLoaded();
     const normalized = normalizeActiveAccounts(accounts);
     const activeOAuth = this.signedOut ? undefined : this.getActiveAccount(normalized);
     const serviceAccountPresent = Boolean(
       sa && sa.type === "service_account" && sa.client_email && sa.private_key,
     );
+    const activeOAuthRefreshable = Boolean(
+      activeOAuth &&
+        (activeOAuth.authProvider === "broker"
+          ? Boolean((activeOAuth.brokerUrl ?? "").trim() || effectiveBroker)
+          : oauthClientSource !== "none"),
+    );
 
     let activeMode: "service_account" | "oauth2" | "unconfigured" | "error" = "unconfigured";
     if (this.signedOut) {
       activeMode = "unconfigured";
-    } else if (activeOAuth && oauthClientSource !== "none") {
+    } else if (activeOAuth && activeOAuthRefreshable) {
       activeMode = "oauth2";
     } else if (serviceAccountPresent) {
       activeMode = "service_account";
-    } else if (activeOAuth && oauthClientSource === "none") {
+    } else if (activeOAuth && !activeOAuthRefreshable) {
       activeMode = "error";
     }
 
@@ -922,6 +1083,9 @@ export class GoogleAuthManager {
       serviceAccountPresent,
       serviceAccountEmail: sa?.client_email ?? null,
       oauthClientSource,
+      oauthAuthStrategy,
+      oauthBrokerConfigured: Boolean(effectiveBroker),
+      effectiveCallbackUrl: effectiveCallback || null,
     };
   }
 
@@ -933,14 +1097,36 @@ export class GoogleAuthManager {
     sessionId: string;
     authUrl: string;
     redirectUri: string;
+    state: string;
+    strategy: OAuthAuthStrategy;
   }> {
     const settings = this.getSettings();
     const scopeMode: OAuthScopeMode =
       options.scopeMode ?? (settings.oauthScopeMode === "minimal" ? "minimal" : "full");
-    return this.loopback.start({ scopeMode });
+    const scopes = resolveOAuthScopes(scopeMode);
+    const brokerUrl = this.effectiveBrokerUrl();
+    if (brokerUrl) {
+      return this.broker.start({ brokerUrl, scopeMode, scopes });
+    }
+    const callbackUrl = await this.effectiveCallbackUrl();
+    return this.loopback.start({
+      scopeMode,
+      scopes,
+      ...(callbackUrl ? { customRedirectUri: callbackUrl } : {}),
+    });
   }
 
-  getOAuthLoopbackStatus(sessionId: string): OAuthLoopbackStatusResult {
+  getOAuthLoopbackStatus(sessionId: string): OAuthLoopbackStatusResult;
+  getOAuthLoopbackStatus(sessionId: string): Promise<OAuthLoopbackStatusResult>;
+  getOAuthLoopbackStatus(
+    sessionId: string,
+  ): OAuthLoopbackStatusResult | Promise<OAuthLoopbackStatusResult>;
+  getOAuthLoopbackStatus(
+    sessionId: string,
+  ): OAuthLoopbackStatusResult | Promise<OAuthLoopbackStatusResult> {
+    if (this.broker.hasSession(sessionId)) {
+      return this.broker.poll(sessionId);
+    }
     return this.loopback.getStatus(sessionId);
   }
 
@@ -953,6 +1139,7 @@ export class GoogleAuthManager {
 
   cancelOAuthLoopback(): void {
     this.loopback.cancel();
+    this.broker.cancel();
   }
 
   async signOut(): Promise<void> {

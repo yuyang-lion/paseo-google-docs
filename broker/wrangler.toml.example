@@ -1,0 +1,12 @@
+# Cloudflare Workers deployment example for the reference OAuth Broker.
+# Copy to wrangler.toml and fill in your values (never commit real secrets).
+name = "paseo-google-docs-oauth-broker"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+BROKER_PUBLIC_URL = "https://oauth-broker.example.com"
+
+# Prefer `wrangler secret put GOOGLE_CLIENT_SECRET` in production.
+# GOOGLE_CLIENT_ID = "your-client-id.apps.googleusercontent.com"
+# GOOGLE_CLIENT_SECRET = "your-client-secret"

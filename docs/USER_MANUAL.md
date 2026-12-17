@@ -1,4 +1,4 @@
-# Paseo Google Docs & Drive 用户使用手册（v0.1.0）
+# Paseo Google Docs & Drive 用户使用手册（v0.2.0）
 
 欢迎使用 **Google Docs & Drive for Paseo**！本插件把 Material 3 风格的 **Google Drive**、**Google Docs / Sheets / Slides / Markdown** 编辑器、**PDF / 图片 / 文本安全预览**、**多账号 OAuth 授权与 5 标签页配置中心**，以及原生 **`@drive` 上下文提供器** 集成到 Paseo 工作台中，并通过 **12 个内置工具（含读写分级权限守卫）** 让左侧 AI Agent 与你共同处理云端文档。
 
@@ -34,7 +34,10 @@
    3. 创建 **OAuth 客户端 ID（桌面应用）**，粘贴 JSON，点击 **「保存并继续登录」**。
 3. 在系统浏览器中同意授权（需授权 Drive、Docs、Sheets、Slides 与邮箱），页面显示「✓ 登录成功」后返回 Paseo。授权需在 **5 分钟** 内完成。
 
-> **远程服务器用户**：浏览器无法回跳时，可将地址栏中的回调 URL 粘贴回 Paseo 完成登录；或在设置页配置固定「OAuth 回调端口」，再执行 `ssh -L <端口>:127.0.0.1:<端口> <服务器>`，即可自动回跳。
+> **远程服务器用户（3 种自动登录方式）**：
+> 1. **零配置秒登**：Chrome 跳到 `127.0.0.1` 后，在浏览器地址栏按 `Cmd+L, Cmd+C` 切回 Paseo——窗口回焦自动识别匹配当前 `state` 与 `code` 的链接并**自动完成登录**（也可点击 **「从剪贴板读取并完成登录」** 或直接粘贴到输入框自动提交）。
+> 2. **零报错全自动（OAuth Broker）**：部署仓库内置的 [`broker/`](../broker/README.md)（支持 Cloudflare Workers 或独立 Node.js）并在 **设置 → 账号 → 高级** 填入 **OAuth Broker URL**，浏览器直接显示 `✓ 登录成功`，远程服务端 1 秒出站取回 Token。
+> 3. **反代 / Tunnel / SSH 转发**：在高级设置填入 **自定义公网 HTTPS 回调 URL**（或上传 Google Web 应用 OAuth JSON），或固定「OAuth 回调端口」配合 `ssh -L <端口>:127.0.0.1:<端口> <服务器>`。
 
 ### 方式 B：Service Account（团队共享 / 无头服务器）
 1. 展开登录页底部的 Service Account 入口，粘贴服务账号 JSON。

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { createCodedError } from "../shared/errors";
+import type { OAuthAuthStrategy } from "../shared/rpc";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
@@ -21,6 +22,27 @@ export type OAuthScopeMode = "full" | "minimal";
 
 export function resolveOAuthScopes(scopeMode: OAuthScopeMode = "full"): string[] {
   return scopeMode === "minimal" ? [...GOOGLE_OAUTH_MINIMAL_SCOPES] : [...GOOGLE_OAUTH_SCOPES];
+}
+
+export function validateOAuthCallbackUrl(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    throw createCodedError("ERR_OAUTH_CALLBACK_URL_INVALID");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createCodedError("ERR_OAUTH_CALLBACK_URL_INVALID");
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+  if ((!isHttps && !isLocalHttp) || !parsed.hostname || parsed.username || parsed.password) {
+    throw createCodedError("ERR_OAUTH_CALLBACK_URL_INVALID");
+  }
+  return trimmed;
 }
 
 export type OAuthLoopbackStatus = "pending" | "completed" | "error" | "expired" | "idle";
@@ -224,7 +246,13 @@ export class OAuthLoopbackController {
       this.sendHtml(res, 400, this.failureHtml("Invalid request."));
       return;
     }
-    if (reqUrl.pathname !== "/oauth/callback") {
+    let expectedPath = "/oauth/callback";
+    try {
+      expectedPath = new URL(session.redirectUri).pathname || "/";
+    } catch {
+      expectedPath = "/oauth/callback";
+    }
+    if (reqUrl.pathname !== expectedPath) {
       this.sendHtml(res, 404, this.failureHtml("Not found."));
       return;
     }
@@ -280,7 +308,18 @@ export class OAuthLoopbackController {
   async start(options: {
     scopeMode?: OAuthScopeMode;
     scopes?: string[];
-  } = {}): Promise<{ sessionId: string; authUrl: string; redirectUri: string }> {
+    customRedirectUri?: string;
+  } = {}): Promise<{
+    sessionId: string;
+    authUrl: string;
+    redirectUri: string;
+    state: string;
+    strategy: OAuthAuthStrategy;
+  }> {
+    const customRedirectUri =
+      options.customRedirectUri && options.customRedirectUri.trim()
+        ? validateOAuthCallbackUrl(options.customRedirectUri)
+        : "";
     const { clientId, clientSecret } = await this.options.resolveClient();
     const scopeMode: OAuthScopeMode = options.scopeMode === "minimal" ? "minimal" : "full";
     const scopes =
@@ -354,7 +393,9 @@ export class OAuthLoopbackController {
     }
 
     session.server = server;
-    session.redirectUri = `http://127.0.0.1:${address.port}/oauth/callback`;
+    session.redirectUri =
+      customRedirectUri || `http://127.0.0.1:${address.port}/oauth/callback`;
+    const strategy: OAuthAuthStrategy = customRedirectUri ? "custom_callback" : "loopback";
     const authUrl = buildOAuthLoopbackAuthUrl({
       clientId,
       redirectUri: session.redirectUri,
@@ -375,13 +416,26 @@ export class OAuthLoopbackController {
     } catch {}
 
     this.session = session;
-    return { sessionId, authUrl, redirectUri: session.redirectUri };
+    return {
+      sessionId,
+      authUrl,
+      redirectUri: session.redirectUri,
+      state,
+      strategy,
+    };
   }
 
   async startSession(options: {
     scopeMode?: OAuthScopeMode;
     scopes?: string[];
-  } = {}): Promise<{ sessionId: string; authUrl: string; redirectUri: string }> {
+    customRedirectUri?: string;
+  } = {}): Promise<{
+    sessionId: string;
+    authUrl: string;
+    redirectUri: string;
+    state: string;
+    strategy: OAuthAuthStrategy;
+  }> {
     return this.start(options);
   }
 

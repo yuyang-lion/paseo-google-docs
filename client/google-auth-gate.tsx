@@ -1,11 +1,14 @@
-import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { createElement, useMemo, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { accountsListRpc } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
 import { getGooglePalette } from "./google-theme";
 import { getStrings, resolveLocale } from "./i18n";
+import { looksLikeOAuthCallbackUrl } from "./oauth-clipboard";
 import { useGoogleAuthFlow } from "./use-google-auth-flow";
 import { isWebPlatform, openExternal } from "./web";
 
@@ -95,6 +98,12 @@ export function GoogleAuthGate({
   const auth = useGoogleAuthFlow({
     onAuthenticated: () => onAuthenticated(),
   });
+  const getAccounts = useRpc(accountsListRpc);
+  const accountsQuery = useQuery({
+    queryKey: ["paseo-gdocs", "accounts"],
+    queryFn: () => getAccounts({}),
+  });
+  const brokerConfigured = Boolean(accountsQuery.data?.oauthBrokerConfigured);
 
   const [manualCallbackInput, setManualCallbackInput] = useState("");
   const [showClientSetup, setShowClientSetup] = useState(false);
@@ -108,7 +117,7 @@ export function GoogleAuthGate({
   const waitingSession = auth.waitingSession;
 
   function handlePrimaryLogin() {
-    if (!status.oauthClientPresent) {
+    if (!status.oauthClientPresent && !brokerConfigured) {
       setShowClientSetup(true);
       toast.show(t.authToastClientNeeded, { variant: "info" });
       return;
@@ -139,6 +148,21 @@ export function GoogleAuthGate({
 
   async function handleSubmitManualCallback() {
     const ok = await auth.submitManualCallback(manualCallbackInput);
+    if (ok) setManualCallbackInput("");
+  }
+
+  function handleManualCallbackInputChange(next: string) {
+    setManualCallbackInput(next);
+    if (looksLikeOAuthCallbackUrl(next) && !auth.manualCompleting) {
+      void (async () => {
+        const ok = await auth.submitManualCallback(next);
+        if (ok) setManualCallbackInput("");
+      })();
+    }
+  }
+
+  async function handlePasteFromClipboard() {
+    const ok = await auth.pasteFromClipboardAndComplete();
     if (ok) setManualCallbackInput("");
   }
 
@@ -218,10 +242,14 @@ export function GoogleAuthGate({
             }}
           >
             <Text style={{ fontSize: 13.5, fontWeight: "600", color: g.textPrimary, textAlign: "center" }}>
-              {t.authWaitingTitle}
+              {waitingSession.strategy === "broker"
+                ? t.authBrokerWaitingTitle
+                : t.authWaitingTitle}
             </Text>
             <Text style={{ fontSize: 12, lineHeight: 18, color: g.textSecondary, textAlign: "center" }}>
-              {t.authWaitingDesc}
+              {waitingSession.strategy === "broker"
+                ? t.authBrokerWaitingDesc
+                : t.authWaitingDesc}
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
               <Pressable
@@ -260,49 +288,71 @@ export function GoogleAuthGate({
               </Pressable>
             </View>
 
-            <View
-              style={{
-                width: "100%",
-                borderTopWidth: 1,
-                borderTopColor: g.border,
-                paddingTop: 10,
-                gap: 8,
-              }}
-            >
-              <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
-                {t.authRemoteHint}
-              </Text>
-              <TextInput
-                value={manualCallbackInput}
-                onChangeText={setManualCallbackInput}
-                placeholder={t.authManualPlaceholder}
-                placeholderTextColor={g.textSecondary}
+            {waitingSession.strategy !== "broker" ? (
+              <View
                 style={{
-                  ...inputStyle,
-                  minHeight: 60,
-                  textAlignVertical: "top",
-                  fontFamily: "monospace",
-                }}
-              />
-              <Pressable
-                accessibilityRole="button"
-                disabled={!manualCallbackInput.trim() || auth.manualCompleting}
-                onPress={() => void handleSubmitManualCallback()}
-                style={{
-                  height: 34,
-                  paddingHorizontal: 14,
-                  borderRadius: 17,
-                  backgroundColor: primaryBlue,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: !manualCallbackInput.trim() || auth.manualCompleting ? 0.5 : 1,
+                  width: "100%",
+                  borderTopWidth: 1,
+                  borderTopColor: g.border,
+                  paddingTop: 10,
+                  gap: 8,
                 }}
               >
-                <Text style={{ fontSize: 12, fontWeight: "600", color: onPrimaryBlue }}>
-                  {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+                <Text style={{ fontSize: 11.5, lineHeight: 17, color: g.textSecondary }}>
+                  {t.authRemoteHint}
                 </Text>
-              </Pressable>
-            </View>
+                <TextInput
+                  value={manualCallbackInput}
+                  onChangeText={handleManualCallbackInputChange}
+                  placeholder={t.authManualPlaceholder}
+                  placeholderTextColor={g.textSecondary}
+                  style={{
+                    ...inputStyle,
+                    minHeight: 60,
+                    textAlignVertical: "top",
+                    fontFamily: "monospace",
+                  }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={auth.manualCompleting}
+                  onPress={() => void handlePasteFromClipboard()}
+                  style={{
+                    height: 34,
+                    paddingHorizontal: 14,
+                    borderRadius: 17,
+                    borderWidth: 1,
+                    borderColor: g.docsBlue,
+                    backgroundColor: g.docsBlueSoft,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: auth.manualCompleting ? 0.5 : 1,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: g.docsBlueDark }}>
+                    {t.authPasteFromClipboard}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!manualCallbackInput.trim() || auth.manualCompleting}
+                  onPress={() => void handleSubmitManualCallback()}
+                  style={{
+                    height: 34,
+                    paddingHorizontal: 14,
+                    borderRadius: 17,
+                    backgroundColor: primaryBlue,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: !manualCallbackInput.trim() || auth.manualCompleting ? 0.5 : 1,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: onPrimaryBlue }}>
+                    {auth.manualCompleting ? t.authManualSubmitting : t.authManualSubmit}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         ) : (
           <Pressable

@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **产品名称** | `paseo-google-docs`（Google Docs & Drive for Paseo，插件 ID：`google-docs`） |
-| **文档版本** | v0.1.0（Antigravity 风格 5-Tab 集成：多账号 OAuth 与标签切换 × 读写分级权限守卫 × 原生 `@drive` 上下文源 × `drive.file` 最小权限模式） |
+| **文档版本** | v0.2.0（产品级无感跨端 OAuth 架构：无状态 HTTPS OAuth Broker 三轨登录引擎 × 自定义公网 HTTPS 回调 × 远程回焦自动捕获剪贴板与粘贴自动提交 × 自托管参考 Broker） |
 | **运行要求** | Paseo `>=0.21.3`；纯 Node.js，零第三方运行时依赖 |
 | **代码仓库** | https://github.com/yuyang-lion/paseo-google-docs（计划上架 `plugins.paseo.sh`） |
 | **软件架构师** | Neon（架构设计、PRD/SPEC/原型/手册与代码审核） |
@@ -83,7 +83,7 @@ flowchart LR
 
 | 编号 | 模块 | 功能说明 | 状态 |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | 多账号登录认证（Antigravity 风格） | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语成功/失败回调页；支持多账号存储（`oauth-accounts.json`，`0600`）、`Add account`、`Add label`（如 Personal / Work）、一键切换活跃账号、单账号 `Sign out`；支持完整权限（`full`）与最小权限（`minimal` / `drive.file` 免 CASA）双模式；支持环境变量/内置默认 OAuth Client（零配置秒登）及高级折叠自定义 JSON / 远程粘贴 / Service Account。 | 🚀 v0.1.0 |
+| **FR-01** | 产品级三轨登录与多账号认证 | 统一三轨登录优先级：**① 无状态 HTTPS OAuth Broker 自动登录**（支持 `oauthBrokerUrl` / `PASEO_GDOCS_OAUTH_BROKER_URL`，出站轮询 Claim，远程 Linux / NAT / 防火墙零端口暴露、零 `127.0.0.1` 报错、零 `client_secret` 下发、零 Token 服务端落盘）**② 自定义公网 HTTPS 回调 URL**（支持 `oauthCallbackUrl` / `PASEO_GDOCS_OAUTH_CALLBACK_URL` 或自动识别 `web` OAuth Client 的 `https://` 回调，适配反代 / Tailscale Funnel / Cloudflare Tunnel）**③ 本地 RFC 8252 Loopback + 远程零点击增强**（浏览器切回 Paseo 窗口回焦自动识别剪贴板匹配 `state+code` 秒登、输入框粘贴自动提交、一键「从剪贴板读取并完成登录」按钮）。同时保留多账号存储（`oauth-accounts.json`，`0600`）、标签、秒切、双 Scope 模式与 Service Account。 | 🚀 v0.2.0 |
 | **FR-02** | 会话、自愈与体检 | 多账号 Refresh Token 以 `0600` 落盘并自动平滑迁移旧版 `oauth-token.json`；OAuth 优先于 Service Account；退出态 `.signed-out` 持久化防重启复登；`invalid_grant` 自动清理失效账号并提示重登；Drive / Docs / Sheets / Slides 四大 API 并行体检并给出 GCP 开启链接。 | ✅ / 🚀 |
 | **FR-03** | Google Drive | 5 大视图、面包屑、全文搜索（`fullText` 自动省略 `orderBy`）、全类型筛选、排序与视图偏好持久化、分页「加载更多」；多选批量（移动 / 加星 / 回收站 / 还原 / 永久删除）；Web 拖拽与选择上传（≤10 MB）；右上角头像菜单支持多账号一键秒切；移动、创建副本、共享权限、复制链接、新建、重命名、星标、永久删除二次确认。 | ✅ / 🚀 |
 | **FR-04** | Word & MD 编辑器 | A4 白纸画布；Markdown 样式写回；富文本防误覆盖与「安全追加」；乐观锁冲突解决；`Cmd/Ctrl+F` 查找替换；标题大纲跳转；版本历史；Tab 脏状态与 7 天本地草稿恢复；评论抽屉读写；PDF / DOCX / MD 导出；共享弹窗；4 种视图模式；「复制给 Agent」。 | ✅ |
@@ -92,7 +92,8 @@ flowchart LR
 | **FR-07** | 安全预览与下载 | 只读预览 PDF（Blob URL iframe）、图片（仅 `<img>`，防 SVG 脚本，适应/缩放）、文本/代码；版本历史；原文件下载；超限元信息保护。 | ✅ |
 | **FR-08** | 读写分级权限与 AI Agent 工具 | 12 个工具默认自带只读权限（`Included with plugin`：Read 不可撤销）；写操作按 4 项粒度（`Create` / `Edit & Append` / `Comments` / `Share`）在 `Permissions` Tab 独立开关、支持一键撤销，工具层强校验拦截未授权写入并输出编码双语提示。 | 🚀 v0.1.0 |
 | **FR-09** | 原生 `@drive` 上下文源 | 基于 `@getpaseo/plugin` 的 `defineAttachmentSource` 注册 `@drive` Context Provider，支持在聊天输入框直接 `@drive` 搜索并挂载云端文档作为上下文（未登录时安全返回空列表）。 | 🚀 v0.1.0 |
-| **FR-10** | 5-Tab 插件管理中心 & 全链路双语 | 设置页升级为 Antigravity 风格 5-Tab 布局（`Overview` / `Accounts` / `Tools (12)` / `Permissions` / `Context Providers (1)`），透明展示 `Domains`、`Scopes` 与快捷示例；`auto` / `zh-CN` / `en` 全链路双语错误码协议，服务端零硬编码中文报错。 | 🚀 v0.1.0 |
+| **FR-10** | 5-Tab 插件管理中心 & 全链路双语 | 设置页升级为 Antigravity 风格 5-Tab 布局（`Overview` / `Accounts` / `Tools (12)` / `Permissions` / `Context Providers (1)`），透明展示 `Domains`、`Scopes` 与快捷示例；`auto` / `zh-CN` / `en` 全链路双语错误码协议，服务端零硬编码中文报错。 | ✅ |
+| **FR-11** | 参考级 OAuth Broker 服务（`broker/`） | 仓库内置零运行时依赖、平台无关的参考级 OAuth Broker（`broker/core.ts`、`broker/worker.ts` 适配 Cloudflare Workers、`broker/node-server.ts` 适配独立 Node.js + Nginx/Caddy），支持 `POST /v1/google/ticket`、`GET /v1/google/callback`（Material 3 双语 `✓ 登录成功` 页）、`POST /v1/google/claim`（`ticketSecret` + PKCE 单次消费即毁）与 `POST /v1/google/refresh`（无状态刷新）。 | 🚀 v0.2.0 |
 
 ## 7. Agent 工具清单
 
@@ -153,5 +154,6 @@ flowchart LR
 | 版本 | 方向 |
 | :--- | :--- |
 | v0.0.6 | 版本历史、查找替换与大纲、批量与拖拽上传、12 个 Agent 工具（已发布） |
-| v0.1.0（当前迭代） | Antigravity 风格 5-Tab 插件管理中心、多账号 OAuth 与标签切换、读写分级权限守卫、原生 `@drive` Context Provider、`drive.file` 最小权限模式 |
-| 后续候选 | 版本还原、Sheets 公式与格式编辑、Slides 版式编辑、离线队列、公共 OAuth Broker |
+| v0.1.0 | Antigravity 风格 5-Tab 插件管理中心、多账号 OAuth 与标签切换、读写分级权限守卫、原生 `@drive` Context Provider、`drive.file` 最小权限模式（已发布） |
+| v0.2.0（当前迭代） | 产品级跨端无感 OAuth 架构：无状态 HTTPS OAuth Broker 三轨引擎 + 参考级 Worker/Node Broker + 自定义公网 HTTPS 回调 + 远程回焦自动捕获剪贴板与粘贴自动提交 |
+| 后续候选 | 版本还原、Sheets 公式与格式编辑、Slides 版式编辑、离线队列 |
