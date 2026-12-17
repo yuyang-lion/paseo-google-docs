@@ -198,17 +198,18 @@ OAuth 范围：`drive`、`documents`、`spreadsheets`、`presentations`、`useri
 - 测试保证：全错误码双语覆盖、服务端零硬编码中文。
 
 ## 7. 安全边界与合规设计
-1. **OAuth 回调隔离**：回环服务仅监听 `127.0.0.1`，严格校验 `state` 与 PKCE；完成 / 超时 / 卸载立即释放端口。
-2. **XSS / 链接 / SVG 防护**：回调 HTML 全量转义；Markdown 链接仅放行 `http/https/mailto`（拦截 `javascript:`、`data:`）；图片仅用 `<img>`。
-3. **体积与内存守卫**：见 §5；multipart 采用 `Buffer.concat` 零损拼接。
-4. **最小权限落盘**：凭据与标记 `0600` 原子写入，严禁入库（`.gitignore` 已覆盖）。
-5. **Agent 约束**：设置页可整体关闭 Agent 工具；写入类工具复用乐观锁与富文本保护。
-6. **已知取舍**：使用 `drive` 全量范围以支持浏览任意文件；后续可评估 `drive.file` 模式。
+1. **OAuth 回调与 Broker 隔离**：本地回环仅监听 `127.0.0.1`，严格校验 `state` 与 PKCE；完成 / 超时 / 卸载立即释放端口。Broker 轨道采用 `ticketSecret`（SHA-256 恒时比对）+ PKCE + 单次消费原子销毁 + Scope 严格白名单（仅放行本插件 6 项 Google Workspace Scope），Broker 端永不持久化用户 Token，Node 入口强制 `64 KB` POST 请求体上限（超限返回 `413`）。
+2. **远程剪贴板防泄漏**：`oauth-clipboard.ts` 仅在剪贴板内容为合法 `http(s)://` URL 且 `state` 与当前待授权会话严格一致时才触发自动提交，绝不向服务端发送无关剪贴板文本。
+3. **XSS / 链接 / SVG 防护**：回调 HTML 全量转义并附带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`；Markdown 链接仅放行 `http/https/mailto`（拦截 `javascript:`、`data:`）；图片仅用 `<img>`。
+4. **体积与内存守卫**：见 §5；multipart 采用 `Buffer.concat` 零损拼接。
+5. **最小权限落盘**：凭据与标记 `0600` 原子写入，严禁入库（`.gitignore` 已覆盖）。
+6. **Agent 约束**：设置页支持总开关与 4 项写权限分组实时拦截（`ERR_AGENT_PERMISSION_DENIED`）；写入类工具复用乐观锁与富文本保护。
+7. **双 Scope 模式**：支持完整 Drive（`full`）与最小权限 `drive.file`（`minimal`，免 CASA 审计）按需切换。
 
 ## 8. 质量保障
 - 命令：`npm run typecheck && npm test`。
-- 14 个测试集 / 132 条用例，覆盖认证、Drive、Docs、Sheets、Slides、评论、版本、偏好、i18n、设置（详见 [TEST_PLAN.md](./TEST_PLAN.md)）。
-- 发布前真机 E2E（TC-01 ~ TC-06）。
+- 16 个测试集 / 185 条用例，覆盖三轨认证、参考 Broker 安全校验、剪贴板严格匹配、多账号与权限守卫、`@drive` 上下文源、Drive、Docs、Sheets、Slides、评论、版本、偏好、i18n、设置（详见 [TEST_PLAN.md](./TEST_PLAN.md)）。
+- 发布前真机 E2E（TC-01 ~ TC-11）。
 
 ## 9. 扩展与演进建议
 - 版本还原 RPC 与 UI。

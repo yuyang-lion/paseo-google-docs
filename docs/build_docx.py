@@ -13,9 +13,10 @@ from docx.shared import Pt, RGBColor
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "word"
 FILES = {
-    "PRD.md": "Paseo-Google-Docs-PRD-v0.0.6.docx",
-    "TECH_SPEC.md": "Paseo-Google-Docs-TechSpec-v0.0.6.docx",
-    "USER_MANUAL.md": "Paseo-Google-Docs-UserManual-v0.0.6.docx",
+    "PRD.md": "Paseo-Google-Docs-PRD-v0.2.0.docx",
+    "TECH_SPEC.md": "Paseo-Google-Docs-TechSpec-v0.2.0.docx",
+    "USER_MANUAL.md": "Paseo-Google-Docs-UserManual-v0.2.0.docx",
+    "TEST_PLAN.md": "Paseo-Google-Docs-TestPlan-v0.2.0.docx",
 }
 INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))")
 
