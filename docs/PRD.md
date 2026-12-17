@@ -3,12 +3,12 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **产品名称** | `paseo-google-docs`（Google Docs & Drive for Paseo，插件 ID：`google-docs`） |
-| **文档版本** | v0.0.6（版本历史 × 查找替换与大纲 × Drive 批量多选与拖拽上传 × 12 个 Agent 工具） |
+| **文档版本** | v0.1.0（Antigravity 风格 5-Tab 集成：多账号 OAuth 与标签切换 × 读写分级权限守卫 × 原生 `@drive` 上下文源 × `drive.file` 最小权限模式） |
 | **运行要求** | Paseo `>=0.21.3`；纯 Node.js，零第三方运行时依赖 |
 | **代码仓库** | https://github.com/yuyang-lion/paseo-google-docs（计划上架 `plugins.paseo.sh`） |
 | **软件架构师** | Neon（架构设计、PRD/SPEC/原型/手册与代码审核） |
-| **研发工程师** | DeepSeek 4.1（编码实现与单元测试） |
-| **交互原型** | [docs/prototype.html](./prototype.html) |
+| **研发工程师** | 高级研发工程师（编码实现与单元测试） |
+| **交互原型** | [docs/prototype-v0.1.0.html](./prototype-v0.1.0.html)（v0.1.0 认证与插件中心） · [docs/prototype.html](./prototype.html)（Drive 与编辑器） |
 | **配套文档** | [TECH_SPEC.md](./TECH_SPEC.md) · [USER_MANUAL.md](./USER_MANUAL.md) · [TEST_PLAN.md](./TEST_PLAN.md) |
 
 ---
@@ -79,19 +79,20 @@ flowchart LR
 | 5 | 编辑并 `Cmd/Ctrl+S` 保存 | 写回云端；冲突 / 富文本则弹窗保护 |
 | 6 | 返回 Drive | 有未保存修改则二次确认（可「保存并离开」） |
 
-## 6. 功能需求清单（v0.0.6）
+## 6. 功能需求清单（v0.1.0）
 
 | 编号 | 模块 | 功能说明 | 状态 |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | 登录认证 | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语成功/失败回调页；首次无配置提供 3 步引导与 GCP 直达链接；支持远程服务端手动粘贴回调 URL 与可选固定端口（配合 SSH 转发）。 | ✅ |
-| **FR-02** | 会话、自愈与体检 | Refresh Token 以 `0600` 落盘；OAuth 优先于 Service Account；退出态 `.signed-out` 持久化防重启复登；`invalid_grant` 自动清理失效 Token；Drive / Docs / Sheets / Slides 四大 API 并行体检并给出 GCP 开启链接。 | ✅ |
-| **FR-03** | Google Drive | 5 大视图、面包屑、全文搜索、全类型筛选、排序与视图偏好持久化、分页「加载更多」；多选批量（移动 / 加星 / 回收站 / 还原 / 永久删除）；Web 拖拽与选择上传（≤10 MB）；移动、创建副本、共享权限、复制链接、新建、重命名、星标、永久删除二次确认。 | ✅ |
+| **FR-01** | 多账号登录认证（Antigravity 风格） | RFC 8252 系统浏览器 OAuth 2.0 一键回环（PKCE `S256` + `state`），双语成功/失败回调页；支持多账号存储（`oauth-accounts.json`，`0600`）、`Add account`、`Add label`（如 Personal / Work）、一键切换活跃账号、单账号 `Sign out`；支持完整权限（`full`）与最小权限（`minimal` / `drive.file` 免 CASA）双模式；支持环境变量/内置默认 OAuth Client（零配置秒登）及高级折叠自定义 JSON / 远程粘贴 / Service Account。 | 🚀 v0.1.0 |
+| **FR-02** | 会话、自愈与体检 | 多账号 Refresh Token 以 `0600` 落盘并自动平滑迁移旧版 `oauth-token.json`；OAuth 优先于 Service Account；退出态 `.signed-out` 持久化防重启复登；`invalid_grant` 自动清理失效账号并提示重登；Drive / Docs / Sheets / Slides 四大 API 并行体检并给出 GCP 开启链接。 | ✅ / 🚀 |
+| **FR-03** | Google Drive | 5 大视图、面包屑、全文搜索（`fullText` 自动省略 `orderBy`）、全类型筛选、排序与视图偏好持久化、分页「加载更多」；多选批量（移动 / 加星 / 回收站 / 还原 / 永久删除）；Web 拖拽与选择上传（≤10 MB）；右上角头像菜单支持多账号一键秒切；移动、创建副本、共享权限、复制链接、新建、重命名、星标、永久删除二次确认。 | ✅ / 🚀 |
 | **FR-04** | Word & MD 编辑器 | A4 白纸画布；Markdown 样式写回；富文本防误覆盖与「安全追加」；乐观锁冲突解决；`Cmd/Ctrl+F` 查找替换；标题大纲跳转；版本历史；Tab 脏状态与 7 天本地草稿恢复；评论抽屉读写；PDF / DOCX / MD 导出；共享弹窗；4 种视图模式；「复制给 Agent」。 | ✅ |
 | **FR-05** | Excel 编辑器 | 绿色网格、`fx` 公式栏、行列增删、工作表 Tab 新建 / 重命名 / 删除（末页保护）、CSV/TSV 粘贴导入与 CSV 导出、键盘导航、Sheets API v4 原地写回、XLSX/CSV/PDF 导出、版本历史、`Cmd/Ctrl+S` 与「保存并离开」。 | ✅ |
 | **FR-06** | PPT 编辑器 | 16:9 缩略图胶片栏与演示舞台；演讲者备注编辑写回；放映预览；新建 / 保存 / 删除（末页保护）/ 上下调序；PDF/PPTX 导出；版本历史；`Cmd/Ctrl+S` 与「保存并离开」。 | ✅ |
 | **FR-07** | 安全预览与下载 | 只读预览 PDF（Blob URL iframe）、图片（仅 `<img>`，防 SVG 脚本，适应/缩放）、文本/代码；版本历史；原文件下载；超限元信息保护。 | ✅ |
-| **FR-08** | AI Agent 工具 | 自动挂载 12 个工具（见 §7），可在设置页开关。 | ✅ |
-| **FR-09** | 全链路双语 | `auto` / `zh-CN` / `en`；前后端统一 `[GDOCS_ERR:<CODE>|<JSON>]` 错误码协议；服务端零硬编码中文报错。 | ✅ |
+| **FR-08** | 读写分级权限与 AI Agent 工具 | 12 个工具默认自带只读权限（`Included with plugin`：Read 不可撤销）；写操作按 4 项粒度（`Create` / `Edit & Append` / `Comments` / `Share`）在 `Permissions` Tab 独立开关、支持一键撤销，工具层强校验拦截未授权写入并输出编码双语提示。 | 🚀 v0.1.0 |
+| **FR-09** | 原生 `@drive` 上下文源 | 基于 `@getpaseo/plugin` 的 `defineAttachmentSource` 注册 `@drive` Context Provider，支持在聊天输入框直接 `@drive` 搜索并挂载云端文档作为上下文（未登录时安全返回空列表）。 | 🚀 v0.1.0 |
+| **FR-10** | 5-Tab 插件管理中心 & 全链路双语 | 设置页升级为 Antigravity 风格 5-Tab 布局（`Overview` / `Accounts` / `Tools (12)` / `Permissions` / `Context Providers (1)`），透明展示 `Domains`、`Scopes` 与快捷示例；`auto` / `zh-CN` / `en` 全链路双语错误码协议，服务端零硬编码中文报错。 | 🚀 v0.1.0 |
 
 ## 7. Agent 工具清单
 
@@ -148,8 +149,9 @@ flowchart LR
 5. 中英文切换后无缺失文案或硬编码中文报错。
 6. 发布门禁见 [TEST_PLAN.md](./TEST_PLAN.md) 第三节。
 
-## 12. 版本规划（建议）
+## 12. 版本规划
 | 版本 | 方向 |
 | :--- | :--- |
-| v0.0.6（当前） | 版本历史、查找替换与大纲、批量与拖拽上传、12 个 Agent 工具 |
-| 后续候选 | 版本还原、Sheets 公式与格式编辑、Slides 版式编辑、离线队列、`drive.file` 最小权限模式 |
+| v0.0.6 | 版本历史、查找替换与大纲、批量与拖拽上传、12 个 Agent 工具（已发布） |
+| v0.1.0（当前迭代） | Antigravity 风格 5-Tab 插件管理中心、多账号 OAuth 与标签切换、读写分级权限守卫、原生 `@drive` Context Provider、`drive.file` 最小权限模式 |
+| 后续候选 | 版本还原、Sheets 公式与格式编辑、Slides 版式编辑、离线队列、公共 OAuth Broker |

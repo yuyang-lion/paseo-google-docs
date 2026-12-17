@@ -25,6 +25,7 @@ import {
   createPermission as createPermissionImpl,
   deletePermission as deletePermissionImpl,
   listRevisions as listRevisionsImpl,
+  searchDriveAttachments as searchDriveAttachmentsImpl,
 } from "./api-drive";
 import {
   readDocument as readDocumentImpl,
@@ -161,6 +162,10 @@ export class GoogleDocsApi {
 
   async listRevisions(input: { documentId: string; pageSize?: number }) {
     return listRevisionsImpl(this.headersFn(), input);
+  }
+
+  async searchDriveAttachments(query: string) {
+    return searchDriveAttachmentsImpl(this.headersFn(), query, () => this.auth.getAccessToken());
   }
 
   async listPermissions(fileId: string) {

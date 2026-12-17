@@ -1,10 +1,11 @@
-# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.0.6）
+# Paseo Google Docs & Drive 技术架构规格书（Technical SPEC v0.1.0）
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **架构版本** | v0.0.6（领域分层服务端 + 模块化编辑器套件 + 全链路双语错误码 + 12 个 Agent 工具） |
+| **架构版本** | v0.1.0（多账号 OAuth 引擎 + 读写分级权限守卫 + 原生 `@drive` 上下文源 + 5-Tab 插件中心） |
 | **软件架构师** | Neon |
-| **研发实现** | DeepSeek 4.1 |
+| **研发实现** | 高级研发工程师 |
+| **交互原型** | [docs/prototype-v0.1.0.html](./prototype-v0.1.0.html) |
 | **运行时要求** | Paseo `>=0.21.3` · 纯 Node.js（零第三方运行时 npm 依赖） |
 | **技术栈** | TypeScript 5.9 · React 19 / React Native 0.81 · TanStack Query 5 · Zod 4 · Vitest 4 |
 | **配套文档** | [PRD.md](./PRD.md) · [USER_MANUAL.md](./USER_MANUAL.md) · [TEST_PLAN.md](./TEST_PLAN.md) |
@@ -66,41 +67,42 @@ flowchart TB
 ### 2.1 共享层（`shared/`）
 | 模块 | 职责 |
 | :--- | :--- |
-| `shared/settings.ts` | Host Settings Schema（`version: 6`）：`serviceAccountPath`、`oauthClientPath`、`oauthTokenPath`（默认位于 `~/.config/google-docs-mcp/`）、默认文件夹、`enableAgentTools`、`defaultViewMode`、`uiLanguage`、`oauthLoopbackPort`；兼容 v3/v4/v5 旧配置 |
-| `shared/rpc.ts` | 全部 Zod RPC 契约（认证、Drive CRUD/上传/移动/导出/权限、Docs 读写/追加、Sheets 读写/Tab、Slides 读写/增删/排序、评论、版本、API 体检）；定义 `UPLOAD_MAX_BYTES` / `EXPORT_MAX_BYTES`（10 MB） |
-| `shared/errors.ts` | 跨 RPC 错误协议 `[GDOCS_ERR:<CODE>|<JSON>]`：`createCodedError` / `parseCodedError` / `hasErrorCode` |
+| `shared/settings.ts` | Host Settings Schema（`version: 7`）：在 v6 基础上新增 `oauthScopeMode`（`"full" \| "minimal"`，默认 `"full"`）以及 4 项 Agent 写权限开关 `permCreate` / `permEdit` / `permComment` / `permShare`（均默认 `true`）；100% 向后兼容 v3/v4/v5/v6 旧配置 |
+| `shared/rpc.ts` | 全部 Zod RPC 契约：新增多账号管理 RPC（`accountsListRpc`、`accountSwitchRpc`、`accountLabelRpc`、`accountRemoveRpc`）、`oauthLoopbackStartRpc` 支持可选 `scopeMode`、原生 `@drive` 附件检索 `searchDriveAttachmentsRpc`（输出 `PluginAttachmentSearchPayloadSchema`） |
+| `shared/errors.ts` | 跨 RPC 错误协议 `[GDOCS_ERR:<CODE>|<JSON>]`：新增 `ERR_ACCOUNT_NOT_FOUND`、`ERR_AGENT_PERMISSION_DENIED` |
 
 ### 2.2 服务端（`server/`）
 | 模块 | 职责 |
 | :--- | :--- |
 | `http-client.ts` | 纯 Node.js HTTPS 客户端，支持 `HTTP_PROXY`/`HTTPS_PROXY` 鉴权 CONNECT 隧道与 `throwOnHttpError` |
-| `oauth-loopback.ts` | RFC 8252 回环控制器：`127.0.0.1` 随机/固定端口、PKCE `S256`、`state` 校验、远程手动粘贴解析、双语回调页；超时 5 分钟；导出 `GOOGLE_OAUTH_SCOPES` |
-| `google-auth.ts` | `GoogleAuthManager`：OAuth 2.0 优先于 Service Account；`.signed-out` 持久化；`invalid_grant` 自愈 |
+| `oauth-loopback.ts` | RFC 8252 回环控制器：`127.0.0.1` 随机/固定端口、PKCE `S256`、`state` 校验、远程手动粘贴解析、双语回调页；导出 `GOOGLE_OAUTH_SCOPES`（完整）与 `GOOGLE_OAUTH_MINIMAL_SCOPES`（`drive.file` + `userinfo.email`）及 `resolveOAuthScopes(scopeMode)` |
+| `google-auth.ts` | `GoogleAuthManager`（v0.1.0 多账号引擎）：以 `0600` 持久化 `oauth-accounts.json`（自动无缝迁移旧版 `oauth-token.json`），支持多账号 upsert / `listAccounts` / `switchAccount` / `setAccountLabel` / `removeAccount`；解析 OAuth Client 优先级 `自定义文件 > 环境变量 PASEO_GDOCS_OAUTH_CLIENT_ID > 未配置`；`invalid_grant` 仅清理对应失效账号并自动降级或回登录页 |
 | `health-check.ts` | 并行探测四大 API 连通性与延迟，提取未启用服务的 GCP 启用链接（`classifyApiProbeResult`） |
-| `drive-utils.ts` | MIME 分类（`pdf`/`image`/`office`/`other` 等）、ID 提取、分页（默认 80、上限 100）与排序（`size → quotaBytesUsed`）、Service Account 0 GB 配额错误映射 |
+| `drive-utils.ts` | MIME 分类（`pdf`/`image`/`office`/`other` 等）、ID 提取、分页（默认 80、上限 100）与排序（`size → quotaBytesUsed`，`fullText` 搜索自动省略 `orderBy`）、Service Account 0 GB 配额错误映射 |
 | `docs-parser.ts` | Docs JSON → 文本/Markdown；`inspectDocRichContent` 富元素检测 |
 | `docs-markdown.ts` | Markdown → `batchUpdate` 请求（全量样式写回 / `buildMarkdownToDocsAppendRequests` 无损追加；UTF-16 索引；链接白名单） |
 | `slides-parser.ts` | Slides v1 解析（标题 / 正文 / 备注 `notesObjectId`）；`computeSlideInsertionIndex` |
 | `api-common.ts` | 公共常量与工具：`PREVIEW_IMAGE_PDF_MAX_BYTES`（10 MB）、`PREVIEW_TEXT_MAX_BYTES`（512 KB） |
-| `api-drive.ts` | Drive 列表 / 上传 / 移动 / 副本 / 权限 / 导出 / 预览 / `listRevisions` |
+| `api-drive.ts` | Drive 列表 / 上传 / 移动 / 副本 / 权限 / 导出 / 预览 / `listRevisions` / `searchDriveAttachments`（供 `@drive` Context Provider 调用，未登录返回 `{ items: [] }`） |
 | `api-docs.ts` | Docs 读取、保存（乐观锁 + 富文本保护）、追加 |
 | `api-sheets-slides.ts` | Sheets 读写与 Tab 管理、Slides 读写与增删排序 |
 | `api-comments.ts` | 评论列表（`pageSize=100`）、新建、回复、解决、重开 |
 | `google-api.ts` | `GoogleDocsApi` 统一门面 |
-| `agent-tools.ts` | 12 个 Agent 工具定义与执行 |
+| `agent-tools.ts` | 12 个 Agent 工具定义与执行；内置 `checkAgentPermission(settings, group)` 守卫：只读默认放行，写操作按 `permCreate`/`permEdit`/`permComment`/`permShare` 拦截并返回 `ERR_AGENT_PERMISSION_DENIED` |
 
 ### 2.3 客户端（`client/`）
 | 模块 | 职责 |
 | :--- | :--- |
+| `index.client.tsx` | 注册 Screen / Sidebar / WorkspacePanel / SettingsScreen / CommandCenter / `/gdocs`，并通过 `client.addAttachmentSource(defineAttachmentSource({ id: "drive", ... }))` 注册原生 `@drive` 上下文源 |
 | `google-drive-panel.tsx` | 状态路由（AuthGate / DriveBrowser / DocEditorView / FilePreviewView），同步 `tab.setTitle` 与 `tab.setModified` |
-| `use-google-auth-flow.ts` / `google-auth-gate.tsx` | 共享认证 Hook 与登录页（OAuth + Service Account） |
-| `google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` + `drive-prefs.ts` | Drive 浏览器（`useInfiniteQuery` 分页、偏好持久化与白名单降级、批量多选、拖拽上传、共享） |
+| `use-google-auth-flow.ts` / `google-auth-gate.tsx` | 共享认证 Hook 与登录页（支持 `scopeMode` 选择 + OAuth 多账号 + Service Account） |
+| `google-drive-browser.tsx` + `drive-*.tsx` + `share-modal.tsx` + `drive-prefs.ts` | Drive 浏览器（`useInfiniteQuery` 分页、偏好持久化、批量多选、拖拽上传、共享；右上角账号菜单支持多账号一键秒切与标签显示） |
 | `google-doc-editor-view.tsx` + `doc-*.tsx` + `draft-storage.ts` | 文档编辑容器：A4 画布、预览、草稿（800 ms 防抖、7 天 TTL）、查找替换、大纲、版本历史、评论、导出 |
 | `sheet-editor.tsx` + `sheet-csv.ts` | Sheets 网格编辑与 CSV/TSV 序列化 |
 | `slide-editor.tsx` | Slides 编辑与放映 |
 | `file-preview-view.tsx` | PDF / 图片 / 文本只读预览与下载 |
 | `error-i18n.ts` / `i18n.ts` / `web.tsx` | 错误码本地化、双语字典、剪贴板与 Blob 下载工具 |
-| `settings-screen.tsx` | 设置页：语言、端口、认证、API 体检、Agent 开关 |
+| `settings-screen.tsx` + `settings-accounts-tab.tsx` + `settings-permissions-tab.tsx` | Antigravity 风格 5-Tab 插件管理中心：`Overview`（快捷提示、`/gdocs`、语言、默认目录、API 体检）/ `Accounts`（多账号、`Add account`、`Add label`、`Domains`、`Scopes`、Scope 模式、高级自定义凭据与 Service Account 折叠区）/ `Tools (12)` / `Permissions`（`Allowed by you` 可撤销卡片 + `Included with plugin` 只读说明）/ `Context Providers (1)`（`@drive` 状态） |
 
 ## 3. 关键流程
 
@@ -141,8 +143,9 @@ sequenceDiagram
 
 | 位置 | 内容 | 权限 |
 | :--- | :--- | :--- |
-| `~/.config/google-docs-mcp/oauth-client.json` | OAuth 客户端 JSON | `0600` |
-| `~/.config/google-docs-mcp/oauth-token.json` | Refresh / Access Token | `0600` |
+| `~/.config/google-docs-mcp/oauth-client.json` | OAuth 客户端 JSON（或使用环境变量 `PASEO_GDOCS_OAUTH_CLIENT_ID`） | `0600` |
+| `~/.config/google-docs-mcp/oauth-accounts.json` | 多账号 OAuth 列表（邮箱、标签、活跃态、Scope 模式与 Refresh Token） | `0600` |
+| `~/.config/google-docs-mcp/oauth-token.json` | 旧版单账号兼容文件（首次加载自动平滑迁移至 `oauth-accounts.json`） | `0600` |
 | `~/.config/google-docs-mcp/service-account.json` | Service Account 密钥 | `0600` |
 | `~/.config/google-docs-mcp/.signed-out` | 退出态标记 | `0600` |
 | 客户端 `localStorage`（可用时） | 编辑草稿（7 天）、Drive 视图与排序偏好 | 无 `localStorage` 时安全降级 |

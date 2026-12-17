@@ -1,8 +1,54 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
+import { createCodedError } from "../shared/errors";
+import { DEFAULT_SETTINGS, type GoogleDocsSettings } from "../shared/settings";
 import type { GoogleDocsApi } from "./google-api";
 
-export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
+export type AgentPermissionGroup = "create" | "edit" | "comment" | "share";
+
+const READ_ONLY_TOOLS = new Set([
+  "google_docs_list",
+  "google_docs_read",
+  "google_docs_comments",
+  "google_docs_revisions",
+]);
+
+const TOOL_PERMISSION_GROUPS: Record<string, AgentPermissionGroup> = {
+  google_docs_create: "create",
+  google_slides_add: "create",
+  google_docs_save: "edit",
+  google_docs_append: "edit",
+  google_sheets_save: "edit",
+  google_slides_save: "edit",
+  google_docs_comment_add: "comment",
+  google_drive_share: "share",
+};
+
+export function checkAgentToolPermission(
+  toolName: string,
+  settings: GoogleDocsSettings,
+):
+  | { allowed: true }
+  | { allowed: false; permissionGroup: AgentPermissionGroup } {
+  if (READ_ONLY_TOOLS.has(toolName)) return { allowed: true };
+  const group = TOOL_PERMISSION_GROUPS[toolName];
+  if (!group) return { allowed: true };
+  const allowed =
+    group === "create"
+      ? settings.permCreate
+      : group === "edit"
+        ? settings.permEdit
+        : group === "comment"
+          ? settings.permComment
+          : settings.permShare;
+  if (allowed) return { allowed: true };
+  return { allowed: false, permissionGroup: group };
+}
+
+export function createGoogleDocsAgentTools(
+  api: GoogleDocsApi,
+  getSettings: () => GoogleDocsSettings = () => DEFAULT_SETTINGS,
+) {
   const listDocs = defineAgentTool({
     name: "google_docs_list",
     title: "List Google Drive Docs/Sheets/Slides/MD",
@@ -67,6 +113,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
         .describe("Set true to explicitly overwrite documents containing images, tables, equations, or other rich elements."),
     }),
     async execute({ documentId, content, title, expectedRevisionId, forceOverwriteRich }) {
+      const check = checkAgentToolPermission("google_docs_save", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.saveDocument({
           documentId,
@@ -97,6 +152,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       folderId: z.string().optional().describe("Optional shared folder ID so the user sees it in their Drive."),
     }),
     async execute({ title, fileKind, content, folderId }) {
+      const check = checkAgentToolPermission("google_docs_create", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.createDocument({ title, fileKind: fileKind ?? "doc", content, folderId });
         return { text: JSON.stringify(res, null, 2), structuredContent: res };
@@ -135,6 +199,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       title: z.string().optional().describe("Optional new spreadsheet title."),
     }),
     async execute({ documentId, sheetTitle, rows, title }) {
+      const check = checkAgentToolPermission("google_sheets_save", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.saveSheet({ documentId, sheetTitle, rows, title });
         return { text: JSON.stringify(res, null, 2), structuredContent: res };
@@ -159,6 +232,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
         .describe("Optional optimistic-lock revision ID from a previous read/save."),
     }),
     async execute({ documentId, content, expectedRevisionId }) {
+      const check = checkAgentToolPermission("google_docs_append", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.appendDocument({ documentId, content, expectedRevisionId });
         return { text: JSON.stringify(res, null, 2), structuredContent: res };
@@ -193,6 +275,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
         .describe("Optional action when updating an existing comment."),
     }),
     async execute({ documentId, commentId, content, quotedText, action }) {
+      const check = checkAgentToolPermission("google_docs_comment_add", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         if (commentId) {
           const res = await api.replyComment({ documentId, commentId, content, action });
@@ -220,6 +311,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       docTitle: z.string().optional().describe("Optional new presentation title."),
     }),
     async execute({ documentId, slideId, title, body, speakerNotes, docTitle }) {
+      const check = checkAgentToolPermission("google_slides_save", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.saveSlide({
           documentId,
@@ -247,6 +347,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
       body: z.string().optional().describe("Optional body text for the new slide."),
     }),
     async execute({ documentId, title, body }) {
+      const check = checkAgentToolPermission("google_slides_add", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         const res = await api.addSlide({ documentId, title, body });
         return { text: JSON.stringify(res, null, 2), structuredContent: res };
@@ -282,6 +391,15 @@ export function createGoogleDocsAgentTools(api: GoogleDocsApi) {
         .describe("Permission ID required for action=remove."),
     }),
     async execute({ fileId, action, emailAddress, role, type, permissionId }) {
+      const check = checkAgentToolPermission("google_drive_share", getSettings());
+      if (!check.allowed) {
+        return {
+          isError: true,
+          text: createCodedError("ERR_AGENT_PERMISSION_DENIED", {
+            permission: check.permissionGroup,
+          }).message,
+        };
+      }
       try {
         let res: unknown;
         if (action === "list") {

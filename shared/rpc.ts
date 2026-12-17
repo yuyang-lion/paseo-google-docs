@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, PluginAttachmentSearchPayloadSchema } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const fileKindSchema = z.enum([
@@ -16,6 +16,20 @@ export type FileKind = z.infer<typeof fileKindSchema>;
 
 export const creatableKindSchema = z.enum(["doc", "sheet", "slide", "markdown"]);
 export type CreatableFileKind = z.infer<typeof creatableKindSchema>;
+
+export const oauthScopeModeSchema = z.enum(["full", "minimal"]);
+export type OAuthScopeMode = z.infer<typeof oauthScopeModeSchema>;
+
+export const googleAccountSummarySchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  label: z.string(),
+  active: z.boolean(),
+  scopeMode: oauthScopeModeSchema,
+  scopes: z.array(z.string()),
+  addedAt: z.string(),
+});
+export type GoogleAccountSummary = z.infer<typeof googleAccountSummarySchema>;
 
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const EXPORT_MAX_BYTES = 10 * 1024 * 1024;
@@ -330,9 +344,56 @@ export const replyCommentRpc = defineRpc({
   }),
 });
 
+export const accountsListRpc = defineRpc({
+  name: "gdocs.accounts-list",
+  input: z.object({}),
+  output: z.object({
+    accounts: z.array(googleAccountSummarySchema),
+    activeAccountId: z.string().nullable(),
+    activeMode: z.enum(["service_account", "oauth2", "unconfigured", "error"]),
+    domains: z.array(z.string()),
+    scopes: z.array(z.string()),
+    scopeMode: oauthScopeModeSchema,
+    serviceAccountPresent: z.boolean(),
+    serviceAccountEmail: z.string().nullable(),
+    oauthClientSource: z.enum(["custom", "builtin", "none"]),
+  }),
+});
+
+export const accountSwitchRpc = defineRpc({
+  name: "gdocs.account-switch",
+  input: z.object({ accountId: z.string().min(1) }),
+  output: z.object({
+    ok: z.boolean(),
+    activeAccountId: z.string(),
+    identity: z.string(),
+  }),
+});
+
+export const accountLabelRpc = defineRpc({
+  name: "gdocs.account-label",
+  input: z.object({ accountId: z.string().min(1), label: z.string().max(40) }),
+  output: z.object({
+    ok: z.boolean(),
+    account: googleAccountSummarySchema,
+  }),
+});
+
+export const accountRemoveRpc = defineRpc({
+  name: "gdocs.account-remove",
+  input: z.object({ accountId: z.string().min(1) }),
+  output: z.object({
+    ok: z.boolean(),
+    remainingCount: z.number().int(),
+    activeAccountId: z.string().nullable(),
+  }),
+});
+
 export const oauthLoopbackStartRpc = defineRpc({
   name: "gdocs.oauth-loopback-start",
-  input: z.object({}),
+  input: z.object({
+    scopeMode: oauthScopeModeSchema.optional(),
+  }),
   output: z.object({
     sessionId: z.string(),
     authUrl: z.string(),
@@ -624,6 +685,12 @@ export const apiHealthItemSchema = z.object({
   detail: z.string().nullable(),
 });
 export type ApiHealthItem = z.infer<typeof apiHealthItemSchema>;
+
+export const searchDriveAttachmentsRpc = defineRpc({
+  name: "gdocs.attachments-search",
+  input: z.object({ query: z.string().default("") }),
+  output: PluginAttachmentSearchPayloadSchema,
+});
 
 export const healthCheckRpc = defineRpc({
   name: "gdocs.health-check",

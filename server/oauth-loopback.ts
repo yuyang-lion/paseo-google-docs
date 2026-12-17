@@ -12,6 +12,17 @@ export const GOOGLE_OAUTH_SCOPES = [
   "https://www.googleapis.com/auth/userinfo.email",
 ];
 
+export const GOOGLE_OAUTH_MINIMAL_SCOPES = [
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/userinfo.email",
+];
+
+export type OAuthScopeMode = "full" | "minimal";
+
+export function resolveOAuthScopes(scopeMode: OAuthScopeMode = "full"): string[] {
+  return scopeMode === "minimal" ? [...GOOGLE_OAUTH_MINIMAL_SCOPES] : [...GOOGLE_OAUTH_SCOPES];
+}
+
 export type OAuthLoopbackStatus = "pending" | "completed" | "error" | "expired" | "idle";
 
 export interface OAuthLoopbackStatusResult {
@@ -26,6 +37,7 @@ export interface OAuthLoopbackExchangeInput {
   redirectUri: string;
   clientId: string;
   clientSecret: string;
+  scopeMode?: OAuthScopeMode;
 }
 
 export interface OAuthLoopbackControllerOptions {
@@ -85,12 +97,13 @@ export function buildOAuthLoopbackAuthUrl(input: {
   redirectUri: string;
   state: string;
   codeChallenge: string;
+  scopes?: string[];
 }): string {
   const params = new URLSearchParams({
     client_id: input.clientId,
     redirect_uri: input.redirectUri,
     response_type: "code",
-    scope: GOOGLE_OAUTH_SCOPES.join(" "),
+    scope: (input.scopes ?? GOOGLE_OAUTH_SCOPES).join(" "),
     access_type: "offline",
     prompt: "consent",
     state: input.state,
@@ -123,6 +136,8 @@ interface LoopbackSession {
   redirectUri: string;
   state: string;
   codeVerifier: string;
+  scopes: string[];
+  scopeMode: OAuthScopeMode;
 }
 
 export class OAuthLoopbackController {
@@ -191,6 +206,7 @@ export class OAuthLoopbackController {
       redirectUri: session.redirectUri,
       clientId: session.clientId,
       clientSecret: session.clientSecret,
+      scopeMode: session.scopeMode,
     });
     session.identity = result.identity ?? "OAuth 2.0 User";
     session.error = null;
@@ -261,8 +277,16 @@ export class OAuthLoopbackController {
     }
   }
 
-  async start(): Promise<{ sessionId: string; authUrl: string; redirectUri: string }> {
+  async start(options: {
+    scopeMode?: OAuthScopeMode;
+    scopes?: string[];
+  } = {}): Promise<{ sessionId: string; authUrl: string; redirectUri: string }> {
     const { clientId, clientSecret } = await this.options.resolveClient();
+    const scopeMode: OAuthScopeMode = options.scopeMode === "minimal" ? "minimal" : "full";
+    const scopes =
+      Array.isArray(options.scopes) && options.scopes.length > 0
+        ? [...options.scopes]
+        : resolveOAuthScopes(scopeMode);
 
     if (this.session) {
       if (this.session.status === "pending") {
@@ -289,6 +313,8 @@ export class OAuthLoopbackController {
       redirectUri: "",
       state,
       codeVerifier,
+      scopes,
+      scopeMode,
     };
 
     const server = http.createServer((req, res) => {
@@ -334,6 +360,7 @@ export class OAuthLoopbackController {
       redirectUri: session.redirectUri,
       state,
       codeChallenge,
+      scopes,
     });
 
     session.timeoutTimer = setTimeout(() => {
@@ -349,6 +376,13 @@ export class OAuthLoopbackController {
 
     this.session = session;
     return { sessionId, authUrl, redirectUri: session.redirectUri };
+  }
+
+  async startSession(options: {
+    scopeMode?: OAuthScopeMode;
+    scopes?: string[];
+  } = {}): Promise<{ sessionId: string; authUrl: string; redirectUri: string }> {
+    return this.start(options);
   }
 
   getStatus(sessionId: string): OAuthLoopbackStatusResult {

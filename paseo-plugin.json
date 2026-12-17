@@ -1,12 +1,12 @@
 {
   "id": "google-docs",
   "name": "Google Docs & Drive",
-  "description": "Native Material 3 Google Drive workspace inside Paseo: RFC 8252 Google OAuth 2.0 & Service Account auth, full Docs/Sheets/Slides/Markdown editing (with find/replace, outline & version history), PDF/image preview, sharing, batch ops & drag-drop upload, multi-format export, interactive comments, API health check, and 12 built-in Agent tools.",
+  "description": "Native Material 3 Google Drive workspace inside Paseo: Antigravity-grade multi-account RFC 8252 Google OAuth 2.0 (with labels, account switcher & dual scope modes) & Service Account auth, 5-tab Settings Hub with granular Agent write-permission guardrails, native @drive Context Provider, full Docs/Sheets/Slides/Markdown editing (with find/replace, outline & version history), PDF/image preview, sharing, batch ops & drag-drop upload, multi-format export, interactive comments, API health check, and 12 built-in Agent tools.",
   "icon": "assets/icon.png",
   "translations": {
     "zh-CN": {
       "name": "Google 文档与云端硬盘",
-      "description": "在 Paseo 内原生集成 Material 3 Google Drive 工作台：支持 RFC 8252 Google OAuth 2.0 个人账号与 Service Account 认证、Docs / Sheets / Slides / Markdown 完整编辑（含查找替换、大纲与版本历史）、PDF/图片预览、共享权限、批量操作与拖拽上传、多格式导出、互动评论批注、API 体检，并内置 12 个 Agent 工具。"
+      "description": "在 Paseo 内原生集成 Material 3 Google Drive 工作台：支持多账号 RFC 8252 Google OAuth 2.0（自定义标签、秒切账号与完整/最小双权限模式）与 Service Account 认证、5 标签页配置中心与精细化 Agent 写权限守卫、原生 @drive 对话上下文提供器、Docs / Sheets / Slides / Markdown 完整编辑（含查找替换、大纲与版本历史）、PDF/图片预览、共享权限、批量操作与拖拽上传、多格式导出、互动评论批注、API 体检，并内置 12 个 Agent 工具。"
     }
   },
   "media": [],

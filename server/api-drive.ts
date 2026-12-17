@@ -790,3 +790,45 @@ export async function listRevisions(
     revisions: parsed.map((item) => item.revision),
   };
 }
+
+
+export async function searchDriveAttachments(
+  authHeaders: AuthHeadersFn,
+  queryInput: string,
+  getAuthInfo?: () => Promise<{ accessToken: string; mode: string }>,
+) {
+  try {
+    if (getAuthInfo) {
+      await getAuthInfo();
+    }
+    await authHeaders();
+    const query = String(queryInput ?? "").trim();
+    const result = await listFiles(
+      authHeaders,
+      { query, pageSize: 15 },
+      getAuthInfo ?? (async () => ({ accessToken: "", mode: "oauth2" })),
+    );
+    const items = result.files
+      .filter((file) => !file.isFolder)
+      .map((file) => {
+        const url = /^https:\/\//i.test(file.webViewLink)
+          ? file.webViewLink
+          : `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`;
+        const subtitle = `${file.fileKind.toUpperCase()}${
+          file.modifiedTime ? ` · ${file.modifiedTime.slice(0, 10)}` : ""
+        }`;
+        return {
+          id: file.id,
+          identifier: file.name,
+          title: file.name,
+          subtitle,
+          url,
+          text: `[Google Drive] ${file.name} (${file.fileKind})\nID: ${file.id}\nURL: ${url}`,
+          resourceType: file.fileKind,
+        };
+      });
+    return { items };
+  } catch {
+    return { items: [] };
+  }
+}

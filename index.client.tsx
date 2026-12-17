@@ -1,5 +1,7 @@
+import { defineAttachmentSource } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { searchDriveAttachmentsRpc } from "./shared/rpc";
 import { GoogleDrivePanel } from "./client/google-drive-panel";
 import { GoogleDocsSettingsScreen } from "./client/settings-screen";
 
@@ -73,5 +75,18 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
-  return () => {};
+  const removeAttachmentSource = client.addAttachmentSource(
+    defineAttachmentSource({
+      id: "drive",
+      title: "Google Drive",
+      icon: "FileText",
+      pickerTitle: "Google Drive",
+      searchPlaceholder: "Search Google Drive files...",
+      search: searchDriveAttachmentsRpc,
+    }),
+  );
+
+  return () => {
+    removeAttachmentSource();
+  };
 }

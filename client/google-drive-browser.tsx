@@ -13,6 +13,8 @@ import {
 } from "react";
 import { Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import {
+  accountSwitchRpc,
+  accountsListRpc,
   createDocRpc,
   createFolderRpc,
   driveAboutRpc,
@@ -144,6 +146,8 @@ export function GoogleDriveBrowser({
   const uploadFile = useRpc(uploadFileRpc);
   const moveFile = useRpc(moveFileRpc);
   const signOut = useRpc(signOutRpc);
+  const getAccounts = useRpc(accountsListRpc);
+  const switchAccount = useRpc(accountSwitchRpc);
 
   const [section, setSection] = useState<DriveSection>("my-drive");
   const [folderStack, setFolderStack] = useState<Array<{ id: string; name: string }>>([]);
@@ -232,6 +236,26 @@ export function GoogleDriveBrowser({
   const aboutQuery = useQuery({
     queryKey: ["paseo-gdocs", "about"],
     queryFn: () => getAbout({}),
+  });
+
+  const accountsQuery = useQuery({
+    queryKey: ["paseo-gdocs", "accounts"],
+    queryFn: () => getAccounts({}),
+  });
+
+  const switchAccountMutation = useMutation({
+    mutationFn: (accountId: string) => switchAccount({ accountId }),
+    onSuccess: async (res) => {
+      setUserMenuOpen(false);
+      setFolderStack([]);
+      setSelectMode(false);
+      setSelectedIds([]);
+      toast.show(`${t.browserAccountSwitched}: ${res.identity}`, { variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: ["paseo-gdocs"] });
+    },
+    onError: (err) => {
+      toast.error(formatServerError(err, t, t.browserAccountSwitchFailed));
+    },
   });
 
   const refreshAll = async () => {
@@ -712,6 +736,12 @@ export function GoogleDriveBrowser({
         uploadPending={uploadFileMutation.isPending || dragUploading}
         signOutPending={signOutMutation.isPending}
         onSignOut={() => signOutMutation.mutate()}
+        accounts={accountsQuery.data?.accounts}
+        activeAccountId={accountsQuery.data?.activeAccountId}
+        onSwitchAccount={(accountId) => switchAccountMutation.mutate(accountId)}
+        switchingAccountId={
+          switchAccountMutation.isPending ? (switchAccountMutation.variables ?? null) : null
+        }
       />
 
       {userMenuOpen ? (

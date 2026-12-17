@@ -1,7 +1,7 @@
 /**
  * Cross-platform Google Auth Manager (pure Node.js node:crypto, zero external deps).
  * Supports:
- *  1. OAuth 2.0 personal Google account (RFC 8252 loopback + PKCE + refresh token)
+ *  1. Multi-account OAuth 2.0 personal Google accounts (RFC 8252 loopback + PKCE + refresh token)
  *  2. Service Account JSON (permanent RS256 JWT auth, never expires)
  */
 import crypto from "node:crypto";
@@ -10,32 +10,47 @@ import os from "node:os";
 import path from "node:path";
 import type { GoogleDocsSettings } from "../shared/settings";
 import { createCodedError } from "../shared/errors";
+import type { GoogleAccountSummary } from "../shared/rpc";
 import { httpRequest } from "./http-client";
 import {
+  GOOGLE_OAUTH_MINIMAL_SCOPES,
   GOOGLE_OAUTH_SCOPES,
   OAuthLoopbackController,
   buildOAuthLoopbackAuthUrl,
   generatePkcePair,
   parseLoopbackManualInput,
+  resolveOAuthScopes,
   type OAuthLoopbackExchangeInput,
   type OAuthLoopbackStatusResult,
+  type OAuthScopeMode,
 } from "./oauth-loopback";
 
 export {
+  GOOGLE_OAUTH_MINIMAL_SCOPES,
   GOOGLE_OAUTH_SCOPES,
   OAuthLoopbackController,
   buildOAuthLoopbackAuthUrl,
   generatePkcePair,
   parseLoopbackManualInput,
+  resolveOAuthScopes,
 } from "./oauth-loopback";
 export type {
   OAuthLoopbackExchangeInput,
   OAuthLoopbackStatus,
   OAuthLoopbackStatusResult,
+  OAuthScopeMode,
 } from "./oauth-loopback";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SCOPES = GOOGLE_OAUTH_SCOPES;
+const OAUTH_ACCOUNTS_FILE_NAME = "oauth-accounts.json";
+
+export const GOOGLE_DRIVE_DOMAINS = [
+  "www.googleapis.com",
+  "docs.googleapis.com",
+  "sheets.googleapis.com",
+  "slides.googleapis.com",
+];
 
 interface ServiceAccountJson {
   type?: string;
@@ -57,6 +72,24 @@ interface OAuthTokenJson {
   refresh_token?: string;
   expires_at?: number;
   email?: string;
+}
+
+interface OAuthAccountRecord {
+  id: string;
+  email: string;
+  label: string;
+  active: boolean;
+  scopeMode: OAuthScopeMode;
+  scopes: string[];
+  refreshToken: string;
+  accessToken?: string;
+  expiresAt?: number;
+  addedAt: string;
+}
+
+interface OAuthAccountsFile {
+  version?: number;
+  accounts?: OAuthAccountRecord[];
 }
 
 interface TokenCache {
@@ -139,6 +172,55 @@ function extractOAuthClient(raw: OAuthClientJson): {
   return { clientId, clientSecret, redirectUri };
 }
 
+function isInvalidGrantError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /invalid_grant/i.test(message) || /Token has been expired or revoked/i.test(message);
+}
+
+function toAccountSummary(account: OAuthAccountRecord): GoogleAccountSummary {
+  return {
+    id: account.id,
+    email: account.email,
+    label: account.label,
+    active: account.active,
+    scopeMode: account.scopeMode,
+    scopes: [...account.scopes],
+    addedAt: account.addedAt,
+  };
+}
+
+function normalizeAccount(raw: Partial<OAuthAccountRecord>, index: number): OAuthAccountRecord {
+  const scopeMode: OAuthScopeMode = raw.scopeMode === "minimal" ? "minimal" : "full";
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : `acct-${index + 1}`,
+    email: typeof raw.email === "string" && raw.email.trim() ? raw.email.trim() : "OAuth 2.0 User",
+    label: typeof raw.label === "string" ? raw.label : "",
+    active: Boolean(raw.active),
+    scopeMode,
+    scopes:
+      Array.isArray(raw.scopes) && raw.scopes.length > 0
+        ? raw.scopes.filter((scope): scope is string => typeof scope === "string")
+        : resolveOAuthScopes(scopeMode),
+    refreshToken: typeof raw.refreshToken === "string" ? raw.refreshToken : "",
+    ...(typeof raw.accessToken === "string" ? { accessToken: raw.accessToken } : {}),
+    ...(typeof raw.expiresAt === "number" ? { expiresAt: raw.expiresAt } : {}),
+    addedAt:
+      typeof raw.addedAt === "string" && raw.addedAt
+        ? raw.addedAt
+        : new Date().toISOString(),
+  };
+}
+
+function normalizeActiveAccounts(accounts: OAuthAccountRecord[]): OAuthAccountRecord[] {
+  if (accounts.length === 0) return accounts;
+  let activeIndex = accounts.findIndex((account) => account.active);
+  if (activeIndex < 0) activeIndex = 0;
+  return accounts.map((account, index) => ({
+    ...account,
+    active: index === activeIndex,
+  }));
+}
+
 export class GoogleAuthManager {
   private cache: TokenCache = {
     accessToken: null,
@@ -149,6 +231,7 @@ export class GoogleAuthManager {
   };
   private signedOut = false;
   private signedOutMarkerLoaded = false;
+  private accounts: OAuthAccountRecord[] | null = null;
   private readonly loopback: OAuthLoopbackController;
 
   constructor(
@@ -159,15 +242,13 @@ export class GoogleAuthManager {
       timeoutMs: options.loopbackTimeoutMs,
       getPort: () => this.getSettings().oauthLoopbackPort,
       resolveClient: async () => {
-        const paths = this.resolvePaths();
-        const raw = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
-        if (!raw) {
+        const resolved = await this.resolveOAuthClient();
+        if (!resolved.client) {
           throw createCodedError("ERR_OAUTH_CLIENT_NOT_FOUND", {
-            path: paths.oauthClientPath,
+            path: this.resolvePaths().oauthClientPath,
           });
         }
-        const { clientId, clientSecret } = extractOAuthClient(raw);
-        return { clientId, clientSecret };
+        return resolved.client;
       },
       exchangeCode: async (input) => {
         const identity = await this.exchangeLoopbackToken(input);
@@ -224,11 +305,140 @@ export class GoogleAuthManager {
 
   resolvePaths() {
     const s = this.getSettings();
+    const oauthTokenPath = expandHomePath(s.oauthTokenPath);
     return {
       serviceAccountPath: expandHomePath(s.serviceAccountPath),
       oauthClientPath: expandHomePath(s.oauthClientPath),
-      oauthTokenPath: expandHomePath(s.oauthTokenPath),
+      oauthTokenPath,
+      oauthAccountsPath: path.join(path.dirname(oauthTokenPath), OAUTH_ACCOUNTS_FILE_NAME),
     };
+  }
+
+  private async resolveOAuthClient(): Promise<{
+    source: "custom" | "builtin" | "none";
+    client: { clientId: string; clientSecret: string } | null;
+  }> {
+    const paths = this.resolvePaths();
+    let rawText: string | null = null;
+    try {
+      rawText = await fs.readFile(paths.oauthClientPath, "utf8");
+    } catch {
+      rawText = null;
+    }
+    if (rawText !== null) {
+      let parsed: OAuthClientJson;
+      try {
+        parsed = JSON.parse(rawText) as OAuthClientJson;
+      } catch {
+        throw createCodedError("ERR_OAUTH_CLIENT_INVALID");
+      }
+      const { clientId, clientSecret } = extractOAuthClient(parsed);
+      return { source: "custom", client: { clientId, clientSecret } };
+    }
+    const envClientId = (process.env.PASEO_GDOCS_OAUTH_CLIENT_ID ?? "").trim();
+    if (envClientId) {
+      return {
+        source: "builtin",
+        client: {
+          clientId: envClientId,
+          clientSecret: (process.env.PASEO_GDOCS_OAUTH_CLIENT_SECRET ?? "").trim(),
+        },
+      };
+    }
+    return { source: "none", client: null };
+  }
+
+  private async persistAccounts(accounts: OAuthAccountRecord[]): Promise<void> {
+    this.accounts = accounts;
+    const paths = this.resolvePaths();
+    if (accounts.length === 0) {
+      try {
+        await fs.rm(paths.oauthAccountsPath, { force: true });
+      } catch {}
+      return;
+    }
+    await writeSecretJsonFile(paths.oauthAccountsPath, {
+      version: 1,
+      accounts,
+    });
+  }
+
+  private async syncCompatToken(activeAccount: OAuthAccountRecord | undefined): Promise<void> {
+    const paths = this.resolvePaths();
+    if (!activeAccount || !activeAccount.refreshToken) {
+      try {
+        await fs.rm(paths.oauthTokenPath, { force: true });
+      } catch {}
+      return;
+    }
+    const tokenData: OAuthTokenJson = {
+      ...(activeAccount.accessToken ? { access_token: activeAccount.accessToken } : {}),
+      refresh_token: activeAccount.refreshToken,
+      ...(activeAccount.expiresAt ? { expires_at: activeAccount.expiresAt } : {}),
+      email: activeAccount.email,
+    };
+    await writeSecretJsonFile(paths.oauthTokenPath, tokenData);
+  }
+
+  private async ensureAccountsLoaded(): Promise<OAuthAccountRecord[]> {
+    if (this.accounts) return this.accounts;
+    const paths = this.resolvePaths();
+    const rawFile = await readJsonFile<OAuthAccountsFile>(paths.oauthAccountsPath);
+    if (rawFile && Array.isArray(rawFile.accounts) && rawFile.accounts.length > 0) {
+      const normalized = normalizeActiveAccounts(
+        rawFile.accounts.map((account, index) => normalizeAccount(account, index)),
+      );
+      this.accounts = normalized;
+      return normalized;
+    }
+
+    const legacyToken = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
+    if (legacyToken?.refresh_token) {
+      const now = new Date().toISOString();
+      const migrated: OAuthAccountRecord = {
+        id: crypto.randomBytes(8).toString("hex"),
+        email: legacyToken.email?.trim() || "OAuth 2.0 User",
+        label: "",
+        active: true,
+        scopeMode: "full",
+        scopes: [...GOOGLE_OAUTH_SCOPES],
+        refreshToken: legacyToken.refresh_token,
+        ...(legacyToken.access_token ? { accessToken: legacyToken.access_token } : {}),
+        ...(typeof legacyToken.expires_at === "number"
+          ? { expiresAt: legacyToken.expires_at }
+          : {}),
+        addedAt: now,
+      };
+      const accounts = [migrated];
+      this.accounts = accounts;
+      await this.persistAccounts(accounts);
+      return accounts;
+    }
+
+    this.accounts = [];
+    return this.accounts;
+  }
+
+  private getActiveAccount(accounts: OAuthAccountRecord[]): OAuthAccountRecord | undefined {
+    return accounts.find((account) => account.active) ?? accounts[0];
+  }
+
+  private authFingerprint(paths: ReturnType<GoogleAuthManager["resolvePaths"]>): string {
+    return `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}|${process.env.PASEO_GDOCS_OAUTH_CLIENT_ID ?? ""}`;
+  }
+
+  private buildRefreshForm(input: {
+    clientId: string;
+    clientSecret: string;
+    refreshToken: string;
+  }): string {
+    const form = new URLSearchParams({
+      client_id: input.clientId,
+      refresh_token: input.refreshToken,
+      grant_type: "refresh_token",
+    });
+    if (input.clientSecret) form.set("client_secret", input.clientSecret);
+    return form.toString();
   }
 
   private async authenticateServiceAccount(
@@ -293,7 +503,7 @@ export class GoogleAuthManager {
       throw createCodedError("ERR_SIGNED_OUT");
     }
     const paths = this.resolvePaths();
-    const fingerprint = `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}`;
+    const fingerprint = this.authFingerprint(paths);
     const now = Date.now();
 
     if (
@@ -311,65 +521,79 @@ export class GoogleAuthManager {
       };
     }
 
-    // Priority 1: OAuth 2.0 Refresh Token (personal Google account login takes precedence)
-    const oauthClient = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
-    const oauthToken = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
-    if (oauthClient && oauthToken?.refresh_token) {
-      const { clientId, clientSecret } = extractOAuthClient(oauthClient);
-      const form = new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: oauthToken.refresh_token,
-        grant_type: "refresh_token",
-      }).toString();
+    // Priority 1: Active OAuth 2.0 account from multi-account storage
+    const accounts = await this.ensureAccountsLoaded();
+    const resolvedClient = await this.resolveOAuthClient();
+    let active = this.getActiveAccount(accounts);
 
-      let resp;
-      try {
-        resp = await httpRequest(TOKEN_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: form,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (
-          /invalid_grant/i.test(message) ||
-          /Token has been expired or revoked/i.test(message)
-        ) {
-          try {
-            await fs.rm(paths.oauthTokenPath, { force: true });
-          } catch {}
+    if (active && resolvedClient.client) {
+      const client = resolvedClient.client;
+      while (active) {
+        try {
+          const resp = await httpRequest(TOKEN_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: this.buildRefreshForm({
+              clientId: client.clientId,
+              clientSecret: client.clientSecret,
+              refreshToken: active.refreshToken,
+            }),
+          });
+          const refreshed = JSON.parse(resp.body.toString("utf8")) as {
+            access_token: string;
+            expires_in?: number;
+            refresh_token?: string;
+          };
+          const expiresAt = now + Number(refreshed.expires_in ?? 3600) * 1000;
+          const updatedAccounts = accounts.map((account) =>
+            account.id === active!.id
+              ? {
+                  ...account,
+                  accessToken: refreshed.access_token,
+                  expiresAt,
+                  ...(refreshed.refresh_token
+                    ? { refreshToken: refreshed.refresh_token }
+                    : {}),
+                }
+              : account,
+          );
+          await this.persistAccounts(updatedAccounts);
+          const updatedActive = updatedAccounts.find((account) => account.id === active!.id);
+          await this.syncCompatToken(updatedActive);
+          const identity = updatedActive?.email || "OAuth 2.0 User";
+          this.cache = {
+            accessToken: refreshed.access_token,
+            expiresAt,
+            mode: "oauth2",
+            identity,
+            keyFingerprint: fingerprint,
+          };
+          return {
+            accessToken: refreshed.access_token,
+            mode: "oauth2",
+            identity,
+          };
+        } catch (error) {
+          if (!isInvalidGrantError(error)) throw error;
+          const remaining = accounts.filter((account) => account.id !== active!.id);
+          if (remaining.length > 0) {
+            const promoted = normalizeActiveAccounts(
+              remaining.map((account, index) =>
+                index === 0 ? { ...account, active: true } : { ...account, active: false },
+              ),
+            );
+            accounts.splice(0, accounts.length, ...promoted);
+            await this.persistAccounts(accounts);
+            active = this.getActiveAccount(accounts);
+            await this.syncCompatToken(active);
+            continue;
+          }
+          await this.persistAccounts([]);
+          await this.syncCompatToken(undefined);
           this.invalidateCache();
           throw createCodedError("ERR_OAUTH_EXPIRED");
         }
-        throw error;
       }
-      const refreshed = JSON.parse(resp.body.toString("utf8")) as {
-        access_token: string;
-        expires_in?: number;
-        refresh_token?: string;
-      };
-      const expiresAt = now + Number(refreshed.expires_in ?? 3600) * 1000;
-      const updatedToken: OAuthTokenJson = {
-        ...oauthToken,
-        access_token: refreshed.access_token,
-        expires_at: expiresAt,
-        ...(refreshed.refresh_token ? { refresh_token: refreshed.refresh_token } : {}),
-      };
-      await writeSecretJsonFile(paths.oauthTokenPath, updatedToken);
-      const identity = updatedToken.email || "OAuth 2.0 User";
-      this.cache = {
-        accessToken: refreshed.access_token,
-        expiresAt,
-        mode: "oauth2",
-        identity,
-        keyFingerprint: fingerprint,
-      };
-      return {
-        accessToken: refreshed.access_token,
-        mode: "oauth2",
-        identity,
-      };
     }
 
     // Priority 2: Service Account JSON (used when no active OAuth token exists)
@@ -385,12 +609,20 @@ export class GoogleAuthManager {
     await this.loadSignedOutMarker();
     const paths = this.resolvePaths();
     const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
-    const oauthClient = await readJsonFile<OAuthClientJson>(paths.oauthClientPath);
-    const oauthToken = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
+    let oauthClientSource: "custom" | "builtin" | "none" = "none";
+    try {
+      oauthClientSource = (await this.resolveOAuthClient()).source;
+    } catch {
+      oauthClientSource = "custom";
+    }
+    const accounts = this.signedOut ? [] : await this.ensureAccountsLoaded();
+    const activeOAuth = this.signedOut ? undefined : this.getActiveAccount(accounts);
 
-    const serviceAccountPresent = Boolean(sa && sa.type === "service_account" && sa.client_email && sa.private_key);
-    const oauthClientPresent = Boolean(oauthClient);
-    const oauthTokenPresent = Boolean(oauthToken?.refresh_token);
+    const serviceAccountPresent = Boolean(
+      sa && sa.type === "service_account" && sa.client_email && sa.private_key,
+    );
+    const oauthClientPresent = oauthClientSource !== "none";
+    const oauthTokenPresent = Boolean(activeOAuth?.refreshToken);
 
     if (this.signedOut) {
       return {
@@ -400,7 +632,7 @@ export class GoogleAuthManager {
         serviceAccountPath: paths.serviceAccountPath,
         serviceAccountPresent,
         oauthClientPresent,
-        oauthTokenPresent,
+        oauthTokenPresent: false,
         error: null,
       };
     }
@@ -454,7 +686,11 @@ export class GoogleAuthManager {
 
     const paths = this.resolvePaths();
     if (kind === "service_account") {
-      if (parsed.type !== "service_account" || typeof parsed.private_key !== "string" || typeof parsed.client_email !== "string") {
+      if (
+        parsed.type !== "service_account" ||
+        typeof parsed.private_key !== "string" ||
+        typeof parsed.client_email !== "string"
+      ) {
         throw createCodedError("ERR_SA_INVALID");
       }
       await writeSecretJsonFile(paths.serviceAccountPath, parsed);
@@ -477,23 +713,24 @@ export class GoogleAuthManager {
       ok: true,
       savedPath: paths.oauthClientPath,
       identity: client.clientId,
-      message: "OAuth 2.0 client credentials saved. Click 'Generate Auth URL' to complete one-time authorization.",
+      message:
+        "OAuth 2.0 client credentials saved. Click 'Generate Auth URL' to complete one-time authorization.",
     };
   }
 
   private async exchangeLoopbackToken(input: OAuthLoopbackExchangeInput): Promise<string> {
-    const form = new URLSearchParams({
+    const formParams = new URLSearchParams({
       code: input.code,
       client_id: input.clientId,
-      client_secret: input.clientSecret,
       code_verifier: input.codeVerifier,
       redirect_uri: input.redirectUri,
       grant_type: "authorization_code",
-    }).toString();
+    });
+    if (input.clientSecret) formParams.set("client_secret", input.clientSecret);
     const resp = await httpRequest(TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form,
+      body: formParams.toString(),
     });
     const tokenResp = JSON.parse(resp.body.toString("utf8")) as {
       access_token?: string;
@@ -517,31 +754,190 @@ export class GoogleAuthManager {
       // Email is best-effort metadata; token persistence must still succeed.
     }
 
-    const paths = this.resolvePaths();
-    const existing = await readJsonFile<OAuthTokenJson>(paths.oauthTokenPath);
-    const refreshToken = tokenResp.refresh_token ?? existing?.refresh_token;
-    const tokenData: OAuthTokenJson = {
-      access_token: tokenResp.access_token,
-      ...(refreshToken ? { refresh_token: refreshToken } : {}),
-      expires_at: Date.now() + Number(tokenResp.expires_in ?? 3600) * 1000,
-      ...(email ? { email } : {}),
+    const accounts = await this.ensureAccountsLoaded();
+    const emailValue = email ?? "OAuth 2.0 User";
+    const emailKey = emailValue.toLowerCase();
+    const existing = accounts.find((account) => account.email.toLowerCase() === emailKey);
+    const legacyToken = existing ? null : await readJsonFile<OAuthTokenJson>(this.resolvePaths().oauthTokenPath);
+    const refreshToken =
+      tokenResp.refresh_token ?? existing?.refreshToken ?? legacyToken?.refresh_token;
+    const scopeMode: OAuthScopeMode = input.scopeMode === "minimal" ? "minimal" : "full";
+    const scopes = resolveOAuthScopes(scopeMode);
+    const now = Date.now();
+
+    const nextAccount: OAuthAccountRecord = {
+      id: existing?.id ?? crypto.randomBytes(8).toString("hex"),
+      email: emailValue,
+      label: existing?.label ?? "",
+      active: true,
+      scopeMode,
+      scopes,
+      refreshToken: refreshToken ?? "",
+      accessToken: tokenResp.access_token,
+      expiresAt: now + Number(tokenResp.expires_in ?? 3600) * 1000,
+      addedAt: existing?.addedAt ?? new Date().toISOString(),
     };
-    await writeSecretJsonFile(paths.oauthTokenPath, tokenData);
+
+    const others = accounts
+      .filter((account) => account.id !== nextAccount.id)
+      .map((account) => ({ ...account, active: false }));
+    const updatedAccounts = [...others, nextAccount];
+    await this.persistAccounts(updatedAccounts);
+    await this.syncCompatToken(nextAccount);
     await this.persistSignedOut(false);
     this.invalidateCache();
-    return email ?? "OAuth 2.0 User";
+    return emailValue;
+  }
+
+  async listAccounts(): Promise<GoogleAccountSummary[]> {
+    const accounts = await this.ensureAccountsLoaded();
+    return normalizeActiveAccounts(accounts).map(toAccountSummary);
+  }
+
+  async switchAccount(accountId: string): Promise<{
+    ok: boolean;
+    activeAccountId: string;
+    identity: string;
+  }> {
+    const accounts = await this.ensureAccountsLoaded();
+    const target = accounts.find((account) => account.id === accountId);
+    if (!target) {
+      throw createCodedError("ERR_ACCOUNT_NOT_FOUND");
+    }
+    const updated = accounts.map((account) => ({
+      ...account,
+      active: account.id === accountId,
+    }));
+    await this.persistAccounts(updated);
+    const active = updated.find((account) => account.id === accountId)!;
+    await this.persistSignedOut(false);
+    await this.syncCompatToken(active);
+    this.invalidateCache();
+    return { ok: true, activeAccountId: active.id, identity: active.email };
+  }
+
+  async setAccountLabel(
+    accountId: string,
+    label: string,
+  ): Promise<{ ok: boolean; account: GoogleAccountSummary }> {
+    const accounts = await this.ensureAccountsLoaded();
+    const target = accounts.find((account) => account.id === accountId);
+    if (!target) {
+      throw createCodedError("ERR_ACCOUNT_NOT_FOUND");
+    }
+    const updated = accounts.map((account) =>
+      account.id === accountId ? { ...account, label: label.trim() } : account,
+    );
+    await this.persistAccounts(updated);
+    const account = updated.find((item) => item.id === accountId)!;
+    return { ok: true, account: toAccountSummary(account) };
+  }
+
+  async removeAccount(accountId: string): Promise<{
+    ok: boolean;
+    remainingCount: number;
+    activeAccountId: string | null;
+  }> {
+    const accounts = await this.ensureAccountsLoaded();
+    const target = accounts.find((account) => account.id === accountId);
+    if (!target) {
+      throw createCodedError("ERR_ACCOUNT_NOT_FOUND");
+    }
+    const remaining = accounts.filter((account) => account.id !== accountId);
+    if (remaining.length > 0) {
+      const normalized = normalizeActiveAccounts(remaining);
+      await this.persistAccounts(normalized);
+      const active = normalized.find((account) => account.active)!;
+      await this.syncCompatToken(active);
+      await this.persistSignedOut(false);
+      this.invalidateCache();
+      return {
+        ok: true,
+        remainingCount: normalized.length,
+        activeAccountId: active.id,
+      };
+    }
+    await this.persistAccounts([]);
+    await this.syncCompatToken(undefined);
+    await this.persistSignedOut(true);
+    this.invalidateCache();
+    return { ok: true, remainingCount: 0, activeAccountId: null };
+  }
+
+  async getAccountsOverview(): Promise<{
+    accounts: GoogleAccountSummary[];
+    activeAccountId: string | null;
+    activeMode: "service_account" | "oauth2" | "unconfigured" | "error";
+    domains: string[];
+    scopes: string[];
+    scopeMode: OAuthScopeMode;
+    serviceAccountPresent: boolean;
+    serviceAccountEmail: string | null;
+    oauthClientSource: "custom" | "builtin" | "none";
+  }> {
+    await this.loadSignedOutMarker();
+    const paths = this.resolvePaths();
+    const sa = await readJsonFile<ServiceAccountJson>(paths.serviceAccountPath);
+    let oauthClientSource: "custom" | "builtin" | "none" = "none";
+    try {
+      oauthClientSource = (await this.resolveOAuthClient()).source;
+    } catch {
+      oauthClientSource = "custom";
+    }
+    const accounts = await this.ensureAccountsLoaded();
+    const normalized = normalizeActiveAccounts(accounts);
+    const activeOAuth = this.signedOut ? undefined : this.getActiveAccount(normalized);
+    const serviceAccountPresent = Boolean(
+      sa && sa.type === "service_account" && sa.client_email && sa.private_key,
+    );
+
+    let activeMode: "service_account" | "oauth2" | "unconfigured" | "error" = "unconfigured";
+    if (this.signedOut) {
+      activeMode = "unconfigured";
+    } else if (activeOAuth && oauthClientSource !== "none") {
+      activeMode = "oauth2";
+    } else if (serviceAccountPresent) {
+      activeMode = "service_account";
+    } else if (activeOAuth && oauthClientSource === "none") {
+      activeMode = "error";
+    }
+
+    const settings = this.getSettings();
+    const activeScopeMode: OAuthScopeMode =
+      activeOAuth?.scopeMode ?? (settings.oauthScopeMode === "minimal" ? "minimal" : "full");
+    const activeScopes = activeOAuth
+      ? [...activeOAuth.scopes]
+      : resolveOAuthScopes(activeScopeMode);
+
+    return {
+      accounts: normalized.map((account) => ({
+        ...toAccountSummary(account),
+        active: account.id === activeOAuth?.id,
+      })),
+      activeAccountId: activeOAuth?.id ?? null,
+      activeMode,
+      domains: [...GOOGLE_DRIVE_DOMAINS],
+      scopes: activeScopes,
+      scopeMode: activeScopeMode,
+      serviceAccountPresent,
+      serviceAccountEmail: sa?.client_email ?? null,
+      oauthClientSource,
+    };
   }
 
   successHtml(identity?: string | null): string {
     return this.loopback.successHtml(identity);
   }
 
-  async startOAuthLoopback(): Promise<{
+  async startOAuthLoopback(options: { scopeMode?: OAuthScopeMode } = {}): Promise<{
     sessionId: string;
     authUrl: string;
     redirectUri: string;
   }> {
-    return this.loopback.start();
+    const settings = this.getSettings();
+    const scopeMode: OAuthScopeMode =
+      options.scopeMode ?? (settings.oauthScopeMode === "minimal" ? "minimal" : "full");
+    return this.loopback.start({ scopeMode });
   }
 
   getOAuthLoopbackStatus(sessionId: string): OAuthLoopbackStatusResult {
@@ -561,6 +957,7 @@ export class GoogleAuthManager {
 
   async signOut(): Promise<void> {
     this.invalidateCache();
+    await this.persistAccounts([]);
     await this.persistSignedOut(true);
     const paths = this.resolvePaths();
     try {
@@ -584,7 +981,7 @@ export class GoogleAuthManager {
         path: paths.serviceAccountPath,
       });
     }
-    const fingerprint = `${paths.serviceAccountPath}|${paths.oauthClientPath}|${paths.oauthTokenPath}`;
+    const fingerprint = this.authFingerprint(paths);
     return this.authenticateServiceAccount(sa, fingerprint, Date.now());
   }
 }

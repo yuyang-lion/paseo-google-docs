@@ -4,6 +4,10 @@ import { GoogleDocsApi } from "./server/google-api";
 import { GoogleAuthManager } from "./server/google-auth";
 import { runHealthCheck } from "./server/health-check";
 import {
+  accountLabelRpc,
+  accountRemoveRpc,
+  accountSwitchRpc,
+  accountsListRpc,
   addSlideRpc,
   appendDocRpc,
   authStatusRpc,
@@ -35,6 +39,7 @@ import {
   saveDocRpc,
   saveSheetRpc,
   saveSlideRpc,
+  searchDriveAttachmentsRpc,
   sheetTabActionRpc,
   signOutRpc,
   uploadFileRpc,
@@ -64,7 +69,15 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(authStatusRpc, ({ forceRefresh }) => auth.getStatus(Boolean(forceRefresh)));
   server.handle(saveCredentialsRpc, ({ kind, jsonText }) => auth.saveCredentials(kind, jsonText));
-  server.handle(oauthLoopbackStartRpc, () => auth.startOAuthLoopback());
+  server.handle(accountsListRpc, () => auth.getAccountsOverview());
+  server.handle(accountSwitchRpc, ({ accountId }) => auth.switchAccount(accountId));
+  server.handle(accountLabelRpc, ({ accountId, label }) =>
+    auth.setAccountLabel(accountId, label),
+  );
+  server.handle(accountRemoveRpc, ({ accountId }) => auth.removeAccount(accountId));
+  server.handle(oauthLoopbackStartRpc, ({ scopeMode }) =>
+    auth.startOAuthLoopback({ scopeMode }),
+  );
   server.handle(oauthLoopbackStatusRpc, ({ sessionId }) => auth.getOAuthLoopbackStatus(sessionId));
   server.handle(oauthLoopbackCompleteRpc, ({ sessionId, callbackUrlOrCode }) =>
     auth.completeOAuthLoopbackManual(sessionId, callbackUrlOrCode),
@@ -122,8 +135,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deleteSlideRpc, (input) => api.deleteSlide(input));
   server.handle(reorderSlideRpc, (input) => api.reorderSlide(input));
   server.handle(healthCheckRpc, () => runHealthCheck(auth));
+  server.handle(searchDriveAttachmentsRpc, ({ query }) => api.searchDriveAttachments(query));
 
-  const agentTools = createGoogleDocsAgentTools(api);
+  const agentTools = createGoogleDocsAgentTools(api, getSettings);
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive" || request.background) {
       return;

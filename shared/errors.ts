@@ -38,7 +38,9 @@ export type GDocsErrorCode =
   | "ERR_EXPORT_TOO_LARGE"
   | "ERR_EXPORT_UNSUPPORTED"
   | "ERR_SHEET_TAB_TITLE_REQUIRED"
-  | "ERR_SHEET_DELETE_LAST";
+  | "ERR_SHEET_DELETE_LAST"
+  | "ERR_ACCOUNT_NOT_FOUND"
+  | "ERR_AGENT_PERMISSION_DENIED";
 
 export type GDocsErrorParams = Record<string, string | number | boolean | null>;
 
@@ -104,6 +106,9 @@ export const GDOCS_ERROR_FALLBACKS: Record<GDocsErrorCode, string> = {
   ERR_EXPORT_UNSUPPORTED: "This file type cannot be exported in the selected format.",
   ERR_SHEET_TAB_TITLE_REQUIRED: "Worksheet name is required.",
   ERR_SHEET_DELETE_LAST: "A spreadsheet must keep at least one worksheet.",
+  ERR_ACCOUNT_NOT_FOUND: "The selected Google account was not found.",
+  ERR_AGENT_PERMISSION_DENIED:
+    'Permission "{permission}" is disabled in Google Docs & Drive → Permissions. Enable it in settings to allow the Agent to run this action.',
 };
 
 const CODED_ERROR_PATTERN = /^\[GDOCS_ERR:([A-Z0-9_]+)(?:\|([^\]]*))?\]\s*([\s\S]*)$/;

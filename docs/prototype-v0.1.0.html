@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paseo Google Drive & Docs — v0.1.0 Antigravity 风格认证与集成交互原型</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-page: #0D0E10;
+      --bg-modal: #141518;
+      --bg-card: #1A1C20;
+      --bg-card-hover: #21242A;
+      --bg-pill: #252830;
+      --bg-pill-active: #2E323C;
+      --bg-input: #111215;
+      --border: #282B32;
+      --border-strong: #373B45;
+      --text: #ECEEF2;
+      --text-secondary: #9AA0AA;
+      --text-dim: #6E7480;
+      --accent: #4C8DF6;
+      --accent-soft: rgba(76, 141, 246, 0.14);
+      --green: #34A853;
+      --green-bg: rgba(52, 168, 83, 0.15);
+      --green-border: rgba(52, 168, 83, 0.38);
+      --amber: #F4B400;
+      --amber-bg: rgba(244, 180, 0, 0.14);
+      --red: #EA4335;
+      --red-bg: rgba(234, 67, 53, 0.14);
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      --radius: 14px;
+    }
+    html[data-theme="light"] {
+      --bg-page: #EEF1F6;
+      --bg-modal: #FFFFFF;
+      --bg-card: #F8FAFD;
+      --bg-card-hover: #EFF3FA;
+      --bg-pill: #ECEFF4;
+      --bg-pill-active: #E0E7F5;
+      --bg-input: #FFFFFF;
+      --border: #E0E3E7;
+      --border-strong: #C9CFD9;
+      --text: #1F1F1F;
+      --text-secondary: #5F6368;
+      --text-dim: #80868B;
+      --accent: #1A73E8;
+      --accent-soft: #E8F0FE;
+      --green: #137333;
+      --green-bg: #E6F4EA;
+      --green-border: #A8DAB5;
+      --amber: #B06000;
+      --amber-bg: #FEF7E0;
+      --red: #C5221F;
+      --red-bg: #FCE8E6;
+      --shadow: 0 18px 46px rgba(15, 23, 42, 0.12);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", Roboto, sans-serif;
+      background: var(--bg-page);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Prototype Control Bar */
+    .proto-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 18px;
+      background: rgba(18, 19, 23, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      color: #ECEEF2;
+    }
+    html[data-theme="light"] .proto-bar {
+      background: rgba(255, 255, 255, 0.92);
+      color: #1F1F1F;
+    }
+    .proto-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .proto-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .proto-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ctrl-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .ctrl-btn:hover { background: var(--bg-card-hover); }
+    .ctrl-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* Main Stage */
+    .stage {
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px 60px;
+    }
+    .workspace-grid {
+      width: 100%;
+      max-width: 1120px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (min-width: 980px) {
+      .workspace-grid.split {
+        grid-template-columns: 1.25fr 0.75fr;
+      }
+    }
+
+    /* Antigravity-style Plugin Modal Card */
+    .plugin-modal {
+      background: var(--bg-modal);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 22px 24px 16px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .drive-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .brand-sub {
+      margin-top: 6px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .added-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: var(--bg-pill);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+    }
+    .icon-btn:hover {
+      background: var(--bg-card-hover);
+      color: var(--text);
+    }
+
+    /* Suggested Prompts Card */
+    .prompts-box {
+      margin: 0 24px 18px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+      overflow: hidden;
+    }
+    .prompt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 14px;
+      cursor: pointer;
+      transition: background 0.12s;
+      font-size: 13.5px;
+      font-weight: 500;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    }
+    html[data-theme="light"] .prompt-row {
+      border-bottom-color: rgba(0, 0, 0, 0.05);
+    }
+    .prompt-row:last-child { border-bottom: none; }
+    .prompt-row:hover { background: var(--bg-card-hover); }
+    .prompt-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .prompt-arrow {
+      color: var(--text-dim);
+      font-size: 13px;
+      opacity: 0;
+      transition: opacity 0.12s;
+    }
+    .prompt-row:hover .prompt-arrow { opacity: 1; }
+
+    /* Tabs */
+    .tabs-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 24px 16px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--bg-card); }
+    .tab-btn.active {
+      background: var(--bg-pill-active);
+      color: var(--text);
+    }
+    .tab-count {
+      opacity: 0.7;
+      margin-left: 3px;
+      font-size: 12px;
+    }
+
+    /* Tab Content */
+    .tab-body {
+      padding: 4px 24px 22px;
+      min-height: 340px;
+    }
+    .section-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      margin: 16px 0 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+      margin-bottom: 12px;
+    }
+    .mono-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-pill);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+    .status-oauth {
+      background: var(--bg-pill);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+    }
+    .status-connected {
+      background: var(--green-bg);
+      border: 1px solid var(--green-border);
+      color: var(--green);
+    }
+    .status-amber {
+      background: var(--amber-bg);
+      color: var(--amber);
+    }
+
+    /* Cards inside Tabs */
+    .surface-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .kv-lines {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+      margin-top: 8px;
+    }
+    .scope-list {
+      margin-left: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    /* Account Row (1:1 Antigravity) */
+    .account-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .account-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-modal);
+      border: 1px solid var(--border);
+    }
+    .account-row.active-account {
+      border-color: var(--accent);
+    }
+    .account-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .account-email {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .account-label-tag {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .account-active-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      display: inline-block;
+    }
+    .row-btns {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      height: 29px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .pill-btn:hover { background: var(--bg-card-hover); }
+    .pill-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+    .pill-btn.primary:hover { filter: brightness(1.08); }
+    .pill-btn.danger:hover {
+      border-color: var(--red);
+      color: var(--red);
+      background: var(--red-bg);
+    }
+
+    /* Permissions Tab */
+    .perm-group-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin: 14px 0 8px;
+    }
+    .perm-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .perm-header {
+      padding: 11px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .perm-item {
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    }
+    .perm-item:last-child { border-bottom: none; }
+    .perm-name { font-size: 13px; font-weight: 600; }
+    .perm-desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+    .revoke-x {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .revoke-x:hover { background: var(--red-bg); color: var(--red); }
+
+    /* Tools / Skills Grid */
+    .tool-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      margin-bottom: 7px;
+      font-size: 12.5px;
+    }
+    .tool-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    /* Footer */
+    .modal-footer {
+      padding: 14px 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Right Side Live Playground (In-chat @drive + OAuth Flow Simulator) */
+    .side-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .side-card {
+      background: var(--bg-modal);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+    .side-heading {
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .chat-card-preview {
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 12px 14px;
+      background: var(--bg-card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .composer-box {
+      position: relative;
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      background: var(--bg-input);
+      padding: 10px 12px;
+    }
+    .composer-input {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+      resize: none;
+      min-height: 46px;
+    }
+    .mention-popup {
+      margin-top: 8px;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      background: var(--bg-card);
+      overflow: hidden;
+    }
+    .mention-item {
+      padding: 8px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 12.5px;
+      border-bottom: 1px solid var(--border);
+    }
+    .mention-item:last-child { border-bottom: none; }
+    .mention-item:hover { background: var(--bg-card-hover); }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .mention-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .sim-log {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* Overlay Modal (Add Account OAuth Simulator & Label Editor) */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .overlay.open { display: flex; }
+    .dialog {
+      width: 100%;
+      max-width: 470px;
+      background: var(--bg-modal);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+    }
+    .dialog h3 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .dialog p { font-size: 12.5px; color: var(--text-secondary); line-height: 1.55; margin-bottom: 14px; }
+    .text-field {
+      width: 100%;
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-input);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      margin-bottom: 10px;
+    }
+    .text-field:focus { border-color: var(--accent); }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .step-box {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.6;
+      margin-bottom: 10px;
+    }
+    .advanced-toggle {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 150;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #1F2937;
+      color: #F9FAFB;
+      border: 1px solid #374151;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: all 0.2s;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- Prototype Top Control Bar -->
+  <div class="proto-bar">
+    <div class="proto-title">
+      <span>Paseo Google Drive & Docs</span>
+      <span class="proto-badge">v0.1.0 交互原型 · Antigravity 风格 1:1 复刻</span>
+    </div>
+    <div class="proto-controls">
+      <button class="ctrl-btn active" id="btnScopeFull" onclick="setScopeMode('full')">完整权限 (drive)</button>
+      <button class="ctrl-btn" id="btnScopeMinimal" onclick="setScopeMode('minimal')">最小权限 (drive.file · 免 CASA)</button>
+      <button class="ctrl-btn" id="btnLang" onclick="toggleLang()">EN / 中文</button>
+      <button class="ctrl-btn" id="btnTheme" onclick="toggleTheme()">☀ 浅色 / 🌙 深色</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="workspace-grid split">
+      <!-- LEFT: Antigravity-Style 5-Tab Plugin Manager Modal -->
+      <div class="plugin-modal">
+        <div class="modal-header">
+          <div>
+            <div class="brand-row">
+              <div class="drive-logo" aria-hidden="true">
+                <svg width="24" height="22" viewBox="0 0 87.3 78" fill="none">
+                  <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5l5.4 9.35z" fill="#0066DA"/>
+                  <path d="M43.65 25L29.9 1.2c-1.35.8-2.5 1.9-3.3 3.3L1.2 48.5A9.06 9.06 0 0 0 0 53h27.5l16.15-28z" fill="#00AC47"/>
+                  <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.4 7.9 12.4z" fill="#EA4335"/>
+                  <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2L43.65 25z" fill="#00832D"/>
+                  <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2L59.8 53z" fill="#2684FC"/>
+                  <path d="M73.4 26.5L60.7 4.5c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5L73.4 26.5z" fill="#FFBA00"/>
+                </svg>
+              </div>
+              <div class="brand-title" data-i18n="title">Google Drive</div>
+            </div>
+            <div class="brand-sub" data-i18n="subtitle">Search, upload, edit Docs/Sheets/Slides, download, and share files.</div>
+          </div>
+          <div class="header-actions">
+            <span class="added-pill">✓ <span data-i18n="added">Added</span></span>
+            <button class="icon-btn" title="API 体检" onclick="runHealthToast()">🩺</button>
+            <button class="icon-btn" title="打开右侧 Drive 面板" onclick="showToast('已切换到 Paseo 右侧 Google Drive 工作台')">↗</button>
+          </div>
+        </div>
+
+        <!-- Suggested Prompts -->
+        <div class="prompts-box">
+          <div class="prompt-row" onclick="simulatePrompt('Find last quarter\'s budget and share it with Alex', 'share')">
+            <div class="prompt-left">
+              <span>▲</span>
+              <span data-i18n="prompt1">Find last quarter's budget and share it with Alex</span>
+            </div>
+            <span class="prompt-arrow">→</span>
+          </div>
+          <div class="prompt-row" onclick="simulatePrompt('Move this week\'s design exports into the Launch folder', 'edit')">
+            <div class="prompt-left">
+              <span>▲</span>
+              <span data-i18n="prompt2">Move this week's design exports into the Launch folder</span>
+            </div>
+            <span class="prompt-arrow">→</span>
+          </div>
+          <div class="prompt-row" onclick="simulatePrompt('Download the Q3 report as a PDF', 'read')">
+            <div class="prompt-left">
+              <span>▲</span>
+              <span data-i18n="prompt3">Download the Q3 report as a PDF</span>
+            </div>
+            <span class="prompt-arrow">→</span>
+          </div>
+        </div>
+
+        <!-- 5 Tabs (1:1 Antigravity) -->
+        <div class="tabs-bar" role="tablist">
+          <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')" data-i18n="tabOverview">Overview</button>
+          <button class="tab-btn" data-tab="accounts" onclick="switchTab('accounts')" data-i18n="tabAccounts">Accounts</button>
+          <button class="tab-btn" data-tab="tools" onclick="switchTab('tools')"><span data-i18n="tabTools">Tools</span> <span class="tab-count">(12)</span></button>
+          <button class="tab-btn" data-tab="permissions" onclick="switchTab('permissions')" data-i18n="tabPermissions">Permissions</button>
+          <button class="tab-btn" data-tab="context" onclick="switchTab('context')"><span data-i18n="tabContext">Context Providers</span> <span class="tab-count">(1)</span></button>
+        </div>
+
+        <!-- Dynamic Tab Body -->
+        <div class="tab-body" id="tabBody"></div>
+
+        <div class="modal-footer">
+          <div><span data-i18n="versionLabel">Version</span> · <strong>0.1.0-preview</strong></div>
+          <div id="footerAccountSummary"></div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Interactive Side Playground (In-Chat Card + @drive + Permission Guard Live Test) -->
+      <div class="side-panel">
+        <!-- In-Chat Plugin Card (Screenshot 1) -->
+        <div class="side-card">
+          <div class="side-heading">
+            <span data-i18n="chatCardHeading">聊天区插件接入卡片（对应图 1）</span>
+            <span class="status-pill status-connected" id="liveConnBadge">CONNECTED</span>
+          </div>
+          <div class="chat-card-preview">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div class="drive-logo" style="width:36px;height:36px;">
+                <svg width="20" height="18" viewBox="0 0 87.3 78" fill="none">
+                  <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5l5.4 9.35z" fill="#0066DA"/>
+                  <path d="M43.65 25L29.9 1.2c-1.35.8-2.5 1.9-3.3 3.3L1.2 48.5A9.06 9.06 0 0 0 0 53h27.5l16.15-28z" fill="#00AC47"/>
+                  <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.4 7.9 12.4z" fill="#EA4335"/>
+                  <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2L43.65 25z" fill="#00832D"/>
+                  <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2L59.8 53z" fill="#2684FC"/>
+                  <path d="M73.4 26.5L60.7 4.5c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5L73.4 26.5z" fill="#FFBA00"/>
+                </svg>
+              </div>
+              <div>
+                <div style="font-size:14px;font-weight:600;">Google Drive</div>
+                <div style="font-size:12px;color:var(--text-secondary);">Search, upload, download, and share files.</div>
+              </div>
+            </div>
+            <button class="pill-btn" onclick="switchTab('accounts')">Added</button>
+          </div>
+        </div>
+
+        <!-- Live @drive Context Provider & Permission Guard Playground -->
+        <div class="side-card">
+          <div class="side-heading">
+            <span data-i18n="playgroundTitle">@drive 上下文引用 & 权限守卫实测</span>
+            <span class="mono-pill">@drive</span>
+          </div>
+          <div class="chip-row" id="attachedChips"></div>
+          <div class="composer-box">
+            <textarea
+              id="composerInput"
+              class="composer-input"
+              placeholder="输入 @drive 试试实时检索云端文档，或点击左侧快捷指令体验权限守卫..."
+              oninput="onComposerInput(this.value)"
+            >@drive </textarea>
+            <div class="mention-popup" id="mentionPopup"></div>
+          </div>
+          <div class="sim-log" id="simLog">
+            提示：在左侧切换到 <strong>Permissions</strong> 关闭「Manage sharing & permissions」或「Create Google Drive files」，再点击顶部快捷指令，即可看到 Agent 工具层实时权限拦截效果。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Account OAuth 2.0 Modal Simulator -->
+  <div class="overlay" id="oauthOverlay">
+    <div class="dialog">
+      <h3>Google OAuth 2.0 一键授权（RFC 8252 + PKCE）</h3>
+      <p>点击下方按钮将通过系统浏览器打开 Google 官方账号选择页（本地回环 <span class="mono-pill">127.0.0.1</span> + PKCE <span class="mono-pill">S256</span> + <span class="mono-pill">state</span> 校验），凭据仅以 <span class="mono-pill">0600</span> 保存在本机。</p>
+
+      <div class="step-box">
+        <div><strong>客户端模式：</strong><span id="oauthClientModeLabel">内置默认 OAuth Client（零配置一键登录）</span></div>
+        <div><strong>申请 Scopes：</strong><span id="oauthScopePreview" class="mono-pill">drive + userinfo.email</span></div>
+      </div>
+
+      <input id="simEmailInput" class="text-field" value="work.team@company.com" placeholder="模拟在 Google 浏览器中选择的邮箱" />
+      <input id="simLabelInput" class="text-field" value="Work" placeholder="可选账号标签（如 Personal / Work）" />
+
+      <div class="advanced-toggle" onclick="toggleAdvancedAuth()">
+        <span>高级选项：远程服务器手动粘贴回调 / 自定义 GCP OAuth JSON / Service Account</span>
+        <span id="advChevron">▾</span>
+      </div>
+      <div id="advancedAuthBox" style="display:none;margin-top:10px;">
+        <div class="step-box" style="margin-bottom:8px;">
+          <strong>远程服务器兜底：</strong>粘贴浏览器回跳 URL 完成登录，或在固定端口配合 <span class="mono-pill">ssh -L</span>。
+        </div>
+        <div class="step-box" style="margin-bottom:0;">
+          <strong>私有部署 / Service Account：</strong>支持覆盖自定义 <span class="mono-pill">oauth-client.json</span> 或粘贴团队共享 Service Account JSON。
+        </div>
+      </div>
+
+      <div class="dialog-actions">
+        <button class="pill-btn" onclick="closeOAuthModal()">取消</button>
+        <button class="pill-btn primary" onclick="completeSimulatedOAuth()">模拟系统浏览器完成授权 ✓</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Label Modal -->
+  <div class="overlay" id="labelOverlay">
+    <div class="dialog" style="max-width:380px;">
+      <h3>为账号设置标签（Add label）</h3>
+      <p id="labelModalTarget"></p>
+      <input id="editLabelInput" class="text-field" placeholder="例如：Personal / Work / Client" />
+      <div class="dialog-actions">
+        <button class="pill-btn" onclick="closeLabelModal()">取消</button>
+        <button class="pill-btn primary" onclick="saveAccountLabel()">保存标签</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      lang: "zh",
+      tab: "overview",
+      scopeMode: "full", // "full" | "minimal"
+      editingAccountId: null,
+      accounts: [
+        { id: "acc-1", email: "james02069186@gmail.com", label: "", active: true, mode: "oauth2" },
+      ],
+      permissions: {
+        create: { allowed: true, title: "Create Google Drive files", desc: "Any Google Drive file · Always allowed", tools: ["google_docs_create", "google_slides_add"] },
+        edit: { allowed: true, title: "Edit & append Docs, Sheets, Slides", desc: "Modify content with optimistic lock & rich guard · Always allowed", tools: ["google_docs_save", "google_docs_append", "google_sheets_save", "google_slides_save"] },
+        comment: { allowed: true, title: "Post, reply & resolve comments", desc: "Add review notes without altering body · Always allowed", tools: ["google_docs_comment_add"] },
+        share: { allowed: true, title: "Manage sharing & permissions", desc: "Invite collaborators or toggle link access · Always allowed", tools: ["google_drive_share"] },
+      },
+      attachedFiles: [],
+      driveFiles: [
+        { id: "1whfBwM6", title: "paseo-google-docs 产品需求文档 (PRD · v0.0.6)", kind: "Doc", updated: "今天" },
+        { id: "1xrQabJK", title: "paseo-google-docs 技术架构规格书 (TECH SPEC · v0.0.6)", kind: "Doc", updated: "今天" },
+        { id: "15_FPF6-", title: "paseo-google-docs 用户使用手册 (v0.0.6)", kind: "Doc", updated: "今天" },
+        { id: "17s_sKte", title: "Q3 Budget Forecast 2026", kind: "Sheet", updated: "昨天" },
+        { id: "1RgGcry6", title: "Launch Architecture Deck", kind: "Slide", updated: "2天前" },
+      ],
+      tools: [
+        { name: "google_docs_list", perm: "read", desc: "列出 / 搜索 Drive 文件夹与全类型文件" },
+        { name: "google_docs_read", perm: "read", desc: "读取 Docs / Sheets / Slides / Markdown 内容" },
+        { name: "google_docs_comments", perm: "read", desc: "读取文件批注与回复" },
+        { name: "google_docs_revisions", perm: "read", desc: "查看文件版本历史（最新在前）" },
+        { name: "google_docs_create", perm: "create", desc: "新建 Google Docs / Sheets / Slides / Markdown" },
+        { name: "google_slides_add", perm: "create", desc: "为幻灯片新增一页" },
+        { name: "google_docs_save", perm: "edit", desc: "全量样式写回（受乐观锁与富文本保护约束）" },
+        { name: "google_docs_append", perm: "edit", desc: "文末无损追加 Markdown（不破坏图片/表格）" },
+        { name: "google_sheets_save", perm: "edit", desc: "写回 Google Sheets 单元格矩阵与公式" },
+        { name: "google_slides_save", perm: "edit", desc: "更新幻灯片标题、正文与演讲者备注" },
+        { name: "google_docs_comment_add", perm: "comment", desc: "发表批注、回复、标记解决或重新打开" },
+        { name: "google_drive_share", perm: "share", desc: "查看、邀请协作者或开关链接公开权限" },
+      ],
+    };
+
+    const i18n = {
+      zh: {
+        title: "Google Drive",
+        subtitle: "搜索、上传、编辑 Docs / Sheets / Slides、导出下载并管理共享权限。",
+        added: "已添加",
+        prompt1: "查找上季度预算表并共享给 Alex",
+        prompt2: "把本周设计导出文件移动到 Launch 文件夹",
+        prompt3: "将 Q3 报告导出并下载为 PDF",
+        tabOverview: "概览",
+        tabAccounts: "账号",
+        tabTools: "工具",
+        tabPermissions: "权限",
+        tabContext: "上下文源",
+        versionLabel: "版本",
+        chatCardHeading: "聊天区插件接入卡片（对应图 1）",
+        playgroundTitle: "@drive 上下文引用 & 权限守卫实测",
+      },
+      en: {
+        title: "Google Drive",
+        subtitle: "Search, upload, edit Docs/Sheets/Slides, download, and share files.",
+        added: "Added",
+        prompt1: "Find last quarter's budget and share it with Alex",
+        prompt2: "Move this week's design exports into the Launch folder",
+        prompt3: "Download the Q3 report as a PDF",
+        tabOverview: "Overview",
+        tabAccounts: "Accounts",
+        tabTools: "Tools",
+        tabPermissions: "Permissions",
+        tabContext: "Context Providers",
+        versionLabel: "Version",
+        chatCardHeading: "In-Chat Plugin Card (Screenshot 1)",
+        playgroundTitle: "@drive Context Provider & Permission Guard Live Test",
+      },
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function applyI18n() {
+      const dict = i18n[state.lang];
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key]) el.textContent = dict[key];
+      });
+    }
+
+    function toggleLang() {
+      state.lang = state.lang === "zh" ? "en" : "zh";
+      applyI18n();
+      renderTab();
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      html.setAttribute("data-theme", html.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    }
+
+    function setScopeMode(mode) {
+      state.scopeMode = mode;
+      document.getElementById("btnScopeFull").classList.toggle("active", mode === "full");
+      document.getElementById("btnScopeMinimal").classList.toggle("active", mode === "minimal");
+      renderTab();
+      showToast(mode === "minimal" ? "已切换为最小权限 drive.file 模式（公开上架免 CASA 审核）" : "已切换为完整 Google Workspace 权限模式");
+    }
+
+    function switchTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+      renderTab();
+    }
+
+    function getActiveAccount() {
+      return state.accounts.find((a) => a.active) || state.accounts[0] || null;
+    }
+
+    function getCurrentScopes() {
+      if (state.scopeMode === "minimal") {
+        return [
+          "https://www.googleapis.com/auth/drive.file",
+          "https://www.googleapis.com/auth/userinfo.email",
+        ];
+      }
+      return [
+        "https://www.googleapis.com/auth/drive",
+        "https://www.googleapis.com/auth/documents",
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/presentations",
+        "https://www.googleapis.com/auth/userinfo.email",
+      ];
+    }
+
+    function renderTab() {
+      const body = document.getElementById("tabBody");
+      const activeAcc = getActiveAccount();
+      const connected = state.accounts.length > 0;
+      const liveBadge = document.getElementById("liveConnBadge");
+      liveBadge.textContent = connected ? "CONNECTED" : "SIGNED OUT";
+      liveBadge.className = "status-pill " + (connected ? "status-connected" : "status-amber");
+
+      document.getElementById("footerAccountSummary").innerHTML = activeAcc
+        ? `当前激活：<span class="mono-pill">${activeAcc.email}${activeAcc.label ? " · " + activeAcc.label : ""}</span>`
+        : `<span style="color:var(--amber)">未连接 Google 账号</span>`;
+
+      if (state.tab === "overview") {
+        body.innerHTML = `
+          <div class="section-sub" style="color:var(--text);font-size:13.5px;">
+            ${state.lang === "zh"
+              ? "在 Paseo 内无缝检索与整理你的 Google Drive：编辑 Docs / Sheets / Slides / Markdown，通过版本历史、批注与分级权限安全协同，并一键导出为 PDF、DOCX、XLSX、CSV 或 Markdown。"
+              : "Find and organize your Google Drive. Search across your files, edit Docs/Sheets/Slides/Markdown, share with teammates, and export as PDF, DOCX, CSV, or Markdown."}
+          </div>
+
+          <div class="section-title">Commands <span class="tab-count">1</span></div>
+          <div class="surface-card" style="display:flex;align-items:center;gap:10px;padding:10px 14px;">
+            <span class="mono-pill">/gdocs</span>
+            <span style="font-size:12.5px;color:var(--text-secondary);">打开 Material 3 Google Drive 工作台并连接当前活跃账号</span>
+          </div>
+
+          <div class="section-title">Context Providers <span class="tab-count">1</span></div>
+          <div class="surface-card" style="display:flex;align-items:center;justify-content:space-between;padding:11px 14px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:13px;">Google Drive</strong>
+              <span class="mono-pill">@drive</span>
+            </div>
+            <span class="status-pill ${connected ? "status-connected" : "status-amber"}">${connected ? "Ready" : "Sign in required"}</span>
+          </div>
+
+          <div class="section-title">API Health & Runtime</div>
+          <div class="surface-card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:11px 14px;">
+            <div style="font-size:12.5px;color:var(--text-secondary);">Drive · Docs · Sheets · Slides APIs（纯 Node.js 零外部运行时依赖）</div>
+            <button class="pill-btn" onclick="runHealthToast()">一键 API 体检</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.tab === "accounts") {
+        const scopes = getCurrentScopes();
+        const rowsHtml = state.accounts.length === 0
+          ? `<div style="padding:12px;font-size:12.5px;color:var(--text-secondary);">当前没有已连接的 Google 账号，点击下方 Add account 一键授权登录。</div>`
+          : state.accounts.map((acc) => `
+              <div class="account-row ${acc.active ? "active-account" : ""}">
+                <div class="account-info">
+                  ${acc.active ? `<span class="account-active-dot" title="当前活跃账号"></span>` : ""}
+                  <span class="account-email">${acc.email}</span>
+                  ${acc.label ? `<span class="account-label-tag">${acc.label}</span>` : ""}
+                  ${acc.active ? `<span class="status-pill status-connected">Active</span>` : ""}
+                </div>
+                <div class="row-btns">
+                  ${!acc.active ? `<button class="pill-btn" onclick="switchAccount('${acc.id}')">切换使用</button>` : ""}
+                  <button class="pill-btn" onclick="openLabelModal('${acc.id}')">${acc.label ? "Edit label" : "Add label"}</button>
+                  <button class="pill-btn danger" onclick="signOutAccount('${acc.id}')">Sign out</button>
+                </div>
+              </div>
+            `).join("");
+
+        body.innerHTML = `
+          <div class="section-sub">
+            Services this plugin connects to on your behalf. Credentials stay on this machine (<span class="mono-pill">0600</span>) and are only sent to the domains listed.
+          </div>
+          <div class="surface-card">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:14px;">google</strong>
+              <span class="status-pill status-oauth">OAUTH</span>
+              <span class="status-pill ${connected ? "status-connected" : "status-amber"}">${connected ? "CONNECTED" : "DISCONNECTED"}</span>
+            </div>
+            <div class="kv-lines">
+              <div>Used for: Google Drive, Docs, Sheets, Slides & 12 Paseo Agent Tools</div>
+              <div>Domains: www.googleapis.com, docs.googleapis.com, sheets.googleapis.com, slides.googleapis.com</div>
+              <div>Scopes:</div>
+            </div>
+            <div class="scope-list">
+              ${scopes.map((s) => `<div>${s}</div>`).join("")}
+            </div>
+            <div class="account-list">${rowsHtml}</div>
+            <div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button class="pill-btn primary" onclick="openOAuthModal()">Add account</button>
+              <span style="font-size:11.5px;color:var(--text-dim);">RFC 8252 本地回环 + PKCE S256 · 支持多账号秒切</span>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.tab === "tools") {
+        body.innerHTML = `
+          <div class="section-sub">内置 12 个强类型 Agent 工具（受右侧 <strong>Permissions</strong> 分级开关实时管控）：</div>
+          ${state.tools.map((tool) => {
+            const isRead = tool.perm === "read";
+            const allowed = isRead || state.permissions[tool.perm].allowed;
+            return `
+              <div class="tool-row">
+                <div class="tool-meta">
+                  <span class="mono-pill">${tool.name}</span>
+                  <span style="color:var(--text-secondary);">${tool.desc}</span>
+                </div>
+                <span class="status-pill ${allowed ? "status-connected" : "status-amber"}">
+                  ${isRead ? "Read · Built-in" : allowed ? "Allowed" : "Blocked"}
+                </span>
+              </div>
+            `;
+          }).join("")}
+        `;
+        return;
+      }
+
+      if (state.tab === "permissions") {
+        const allowedKeys = Object.keys(state.permissions).filter((k) => state.permissions[k].allowed);
+        const revokedKeys = Object.keys(state.permissions).filter((k) => !state.permissions[k].allowed);
+        body.innerHTML = `
+          <div class="perm-group-title">Allowed by you</div>
+          ${allowedKeys.length === 0
+            ? `<div class="surface-card" style="font-size:12.5px;color:var(--text-secondary);">当前所有写操作权限已撤销，Agent 仅处于严格只读模式。</div>`
+            : allowedKeys.map((k) => {
+                const p = state.permissions[k];
+                return `
+                  <div class="perm-card">
+                    <div class="perm-header">
+                      <span>▾ ${p.title} <span class="tab-count">${p.tools.length}</span></span>
+                    </div>
+                    <div class="perm-item">
+                      <div>
+                        <div class="perm-name">${p.title}</div>
+                        <div class="perm-desc">${p.desc}</div>
+                      </div>
+                      <button class="revoke-x" title="撤销该权限" onclick="togglePermission('${k}', false)">×</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")
+          }
+
+          ${revokedKeys.length > 0 ? `
+            <div class="perm-group-title">Revoked / Disabled（点击可重新授权）</div>
+            <div class="surface-card" style="display:flex;flex-wrap:wrap;gap:8px;">
+              ${revokedKeys.map((k) => `
+                <button class="pill-btn" onclick="togglePermission('${k}', true)">+ 重新允许：${state.permissions[k].title}</button>
+              `).join("")}
+            </div>
+          ` : ""}
+
+          <div class="perm-group-title">Included with plugin</div>
+          <div class="section-sub" style="margin-bottom:8px;">These come with the plugin and can't be revoked.</div>
+          <div class="surface-card" style="padding:12px 14px;font-size:13px;font-weight:600;">
+            Read any Google Drive file（列出、读取、只读预览、查看评论与版本历史）
+          </div>
+        `;
+        return;
+      }
+
+      if (state.tab === "context") {
+        body.innerHTML = `
+          <div class="section-sub">基于 <span class="mono-pill">@getpaseo/plugin</span> 原生 <span class="mono-pill">defineAttachmentSource</span> 注册，可在 Paseo 对话输入框直接 <span class="mono-pill">@drive</span> 检索并挂载文件上下文：</div>
+          <div class="surface-card" style="display:flex;align-items:center;justify-content:space-between;padding:13px 16px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <strong style="font-size:14px;">Google Drive</strong>
+              <span class="mono-pill">@drive</span>
+            </div>
+            <span class="status-pill ${connected ? "status-connected" : "status-amber"}">${connected ? "Ready" : "Not signed in"}</span>
+          </div>
+          <div class="surface-card" style="font-size:12.5px;color:var(--text-secondary);line-height:1.65;">
+            <div><strong>当前检索账号：</strong>${activeAcc ? activeAcc.email : "未登录"}</div>
+            <div><strong>支持挂载类型：</strong>Google Docs、Sheets、Slides、Markdown、PDF（自动附带标题、ID、URL 与摘要正文）</div>
+            <div style="margin-top:8px;">👉 请在右侧「@drive 上下文引用实测」框中直接点击文件体验挂载效果！</div>
+          </div>
+        `;
+      }
+    }
+
+    function togglePermission(key, value) {
+      state.permissions[key].allowed = value;
+      renderTab();
+      showToast(value ? `已重新允许：${state.permissions[key].title}` : `已撤销权限：${state.permissions[key].title}`);
+    }
+
+    function switchAccount(id) {
+      state.accounts.forEach((a) => { a.active = a.id === id; });
+      renderTab();
+      const acc = getActiveAccount();
+      showToast(`已切换活跃 Google 账号为 ${acc.email}`);
+    }
+
+    function signOutAccount(id) {
+      const target = state.accounts.find((a) => a.id === id);
+      state.accounts = state.accounts.filter((a) => a.id !== id);
+      if (state.accounts.length > 0 && !state.accounts.some((a) => a.active)) {
+        state.accounts[0].active = true;
+      }
+      renderTab();
+      showToast(`已退出账号：${target ? target.email : ""}`);
+    }
+
+    function openOAuthModal() {
+      document.getElementById("oauthScopePreview").textContent =
+        state.scopeMode === "minimal" ? "drive.file + userinfo.email" : "drive + docs + sheets + slides + userinfo.email";
+      document.getElementById("oauthOverlay").classList.add("open");
+    }
+    function closeOAuthModal() {
+      document.getElementById("oauthOverlay").classList.remove("open");
+    }
+    function toggleAdvancedAuth() {
+      const box = document.getElementById("advancedAuthBox");
+      const open = box.style.display === "none";
+      box.style.display = open ? "block" : "none";
+      document.getElementById("advChevron").textContent = open ? "▴" : "▾";
+    }
+    function completeSimulatedOAuth() {
+      const email = document.getElementById("simEmailInput").value.trim() || "new.user@gmail.com";
+      const label = document.getElementById("simLabelInput").value.trim();
+      state.accounts.forEach((a) => { a.active = false; });
+      const existing = state.accounts.find((a) => a.email === email);
+      if (existing) {
+        existing.active = true;
+        if (label) existing.label = label;
+      } else {
+        state.accounts.push({ id: "acc-" + Date.now(), email, label, active: true, mode: "oauth2" });
+      }
+      closeOAuthModal();
+      switchTab("accounts");
+      showToast(`✓ OAuth 2.0 授权成功：已添加并激活 ${email}`);
+    }
+
+    function openLabelModal(id) {
+      const acc = state.accounts.find((a) => a.id === id);
+      if (!acc) return;
+      state.editingAccountId = id;
+      document.getElementById("labelModalTarget").textContent = `账号：${acc.email}`;
+      document.getElementById("editLabelInput").value = acc.label || "";
+      document.getElementById("labelOverlay").classList.add("open");
+    }
+    function closeLabelModal() {
+      document.getElementById("labelOverlay").classList.remove("open");
+    }
+    function saveAccountLabel() {
+      const acc = state.accounts.find((a) => a.id === state.editingAccountId);
+      if (acc) {
+        acc.label = document.getElementById("editLabelInput").value.trim();
+        renderTab();
+        showToast(`已更新账号标签：${acc.label || "（已清空）"}`);
+      }
+      closeLabelModal();
+    }
+
+    function runHealthToast() {
+      showToast("🩺 API 体检通过：Drive 82ms · Docs 95ms · Sheets 110ms · Slides 98ms");
+    }
+
+    function simulatePrompt(promptText, neededPerm) {
+      const log = document.getElementById("simLog");
+      const activeAcc = getActiveAccount();
+      if (!activeAcc) {
+        log.innerHTML = `<strong style="color:var(--amber);">⚠️ 未登录拦截：</strong>请先在 <strong>Accounts</strong> 点击 <code>Add account</code> 登录 Google 账号。`;
+        switchTab("accounts");
+        return;
+      }
+      if (neededPerm !== "read" && !state.permissions[neededPerm].allowed) {
+        log.innerHTML = `<strong style="color:var(--red);">🛡️ 权限守卫已拦截：</strong>指令「${promptText}」需要权限 <strong>${state.permissions[neededPerm].title}</strong>，该权限已被你撤销。可在左侧 <strong>Permissions</strong> 一键重新允许。`;
+        switchTab("permissions");
+        return;
+      }
+      log.innerHTML = `<strong style="color:var(--green);">✓ 权限校验通过（账号：${activeAcc.email}）：</strong>已执行「${promptText}」所需的 Google Drive 工具。`;
+    }
+
+    function renderMentionPopup(filter) {
+      const popup = document.getElementById("mentionPopup");
+      const q = filter.toLowerCase();
+      const matched = state.driveFiles.filter((f) => !q || f.title.toLowerCase().includes(q) || f.kind.toLowerCase().includes(q));
+      if (matched.length === 0) {
+        popup.innerHTML = `<div style="padding:10px;font-size:12px;color:var(--text-secondary);">未找到匹配的 Drive 文件</div>`;
+        return;
+      }
+      popup.innerHTML = matched.map((f) => `
+        <div class="mention-item" onclick="attachDriveFile('${f.id}')">
+          <div style="min-width:0;">
+            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${f.title}</div>
+            <div style="font-size:11px;color:var(--text-secondary);">${f.kind} · ID: ${f.id} · ${f.updated}</div>
+          </div>
+          <span class="mono-pill">+ 引用</span>
+        </div>
+      `).join("");
+    }
+
+    function onComposerInput(val) {
+      const idx = val.lastIndexOf("@drive");
+      const popup = document.getElementById("mentionPopup");
+      if (idx >= 0) {
+        popup.style.display = "block";
+        const q = val.slice(idx + 6).trim();
+        renderMentionPopup(q);
+      } else {
+        popup.style.display = "none";
+      }
+    }
+
+    function attachDriveFile(id) {
+      const file = state.driveFiles.find((f) => f.id === id);
+      if (!file) return;
+      if (!state.attachedFiles.some((f) => f.id === id)) {
+        state.attachedFiles.push(file);
+      }
+      renderAttachedChips();
+      showToast(`已通过 @drive 挂载上下文：${file.title}`);
+    }
+
+    function removeAttached(id) {
+      state.attachedFiles = state.attachedFiles.filter((f) => f.id !== id);
+      renderAttachedChips();
+    }
+
+    function renderAttachedChips() {
+      const el = document.getElementById("attachedChips");
+      el.innerHTML = state.attachedFiles.map((f) => `
+        <span class="mention-chip">
+          @drive:${f.title.slice(0, 22)}${f.title.length > 22 ? "…" : ""}
+          <span style="cursor:pointer;" onclick="removeAttached('${f.id}')">×</span>
+        </span>
+      `).join("");
+    }
+
+    // Init
+    applyI18n();
+    renderTab();
+    renderMentionPopup("");
+  </script>
+</body>
+</html>

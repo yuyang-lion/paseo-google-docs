@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, pluginSettings } from "../shared/settings";
 
-describe("UT-04 settings schema v6", () => {
-  it("parses empty object with all v6 defaults", () => {
+describe("UT-04 settings schema v7", () => {
+  it("parses empty object with all v7 defaults", () => {
     const parsed = pluginSettings.schema.parse({});
-    expect(pluginSettings.version).toBe(6);
+    expect(pluginSettings.version).toBe(7);
     expect(parsed.uiLanguage).toBe("auto");
     expect(parsed.oauthLoopbackPort).toBe(0);
     expect(parsed.serviceAccountPath).toBe("~/.config/google-docs-mcp/service-account.json");
@@ -13,6 +13,11 @@ describe("UT-04 settings schema v6", () => {
     expect(parsed.defaultFolderId).toBe("");
     expect(parsed.enableAgentTools).toBe(true);
     expect(parsed.defaultViewMode).toBe("split");
+    expect(parsed.oauthScopeMode).toBe("full");
+    expect(parsed.permCreate).toBe(true);
+    expect(parsed.permEdit).toBe(true);
+    expect(parsed.permComment).toBe(true);
+    expect(parsed.permShare).toBe(true);
     expect(DEFAULT_SETTINGS).toEqual(parsed);
   });
 
@@ -81,4 +86,44 @@ describe("UT-04 settings schema v6", () => {
     expect(parsed.uiLanguage).toBe("auto");
     expect(parsed.oauthLoopbackPort).toBe(0);
   });
+
+  it("seamlessly upgrades legacy v6 config with v7 defaults", () => {
+    const legacyV6 = {
+      uiLanguage: "zh-CN",
+      oauthLoopbackPort: 53682,
+      serviceAccountPath: "/tmp/sa6.json",
+      oauthClientPath: "/tmp/oauth-client6.json",
+      oauthTokenPath: "/tmp/oauth-token6.json",
+      defaultFolderId: "folder-v6",
+      enableAgentTools: false,
+      defaultViewMode: "native",
+    };
+    const parsed = pluginSettings.schema.parse(legacyV6);
+    expect(parsed.uiLanguage).toBe("zh-CN");
+    expect(parsed.oauthLoopbackPort).toBe(53682);
+    expect(parsed.serviceAccountPath).toBe("/tmp/sa6.json");
+    expect(parsed.enableAgentTools).toBe(false);
+    expect(parsed.defaultViewMode).toBe("native");
+    expect(parsed.oauthScopeMode).toBe("full");
+    expect(parsed.permCreate).toBe(true);
+    expect(parsed.permEdit).toBe(true);
+    expect(parsed.permComment).toBe(true);
+    expect(parsed.permShare).toBe(true);
+  });
+
+  it("preserves explicit v7 permission and scope settings", () => {
+    const parsed = pluginSettings.schema.parse({
+      oauthScopeMode: "minimal",
+      permCreate: false,
+      permEdit: false,
+      permComment: false,
+      permShare: false,
+    });
+    expect(parsed.oauthScopeMode).toBe("minimal");
+    expect(parsed.permCreate).toBe(false);
+    expect(parsed.permEdit).toBe(false);
+    expect(parsed.permComment).toBe(false);
+    expect(parsed.permShare).toBe(false);
+  });
 });
+

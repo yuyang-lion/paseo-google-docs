@@ -1,6 +1,6 @@
-# Paseo Google Docs & Drive 用户使用手册（v0.0.6）
+# Paseo Google Docs & Drive 用户使用手册（v0.1.0）
 
-欢迎使用 **Google Docs & Drive for Paseo**！本插件把 Material 3 风格的 **Google Drive**、**Google Docs / Sheets / Slides / Markdown** 编辑器以及 **PDF / 图片 / 文本安全预览** 集成到 Paseo 右侧面板，并通过 **12 个内置工具** 让左侧 AI Agent 与你共同处理云端文档。
+欢迎使用 **Google Docs & Drive for Paseo**！本插件把 Material 3 风格的 **Google Drive**、**Google Docs / Sheets / Slides / Markdown** 编辑器、**PDF / 图片 / 文本安全预览**、**多账号 OAuth 授权与 5 标签页配置中心**，以及原生 **`@drive` 上下文提供器** 集成到 Paseo 工作台中，并通过 **12 个内置工具（含读写分级权限守卫）** 让左侧 AI Agent 与你共同处理云端文档。
 
 ---
 
@@ -44,9 +44,11 @@
 ### API 状态体检
 在 **设置 → Google Docs** 或 Drive 右上角头像菜单点击 **「API 状态体检」**，并行检测 Drive / Docs / Sheets / Slides 状态与延迟；未启用的项目会附带 GCP 控制台链接，点击即可开启。
 
-### 退出与重新登录
-- 头像菜单 → 退出后，即使重启 Paseo 也保持退出态；再次点击「登录」恢复。
-- 授权被撤销或过期（`invalid_grant`）时，插件会自动清理失效凭据并回到登录页。
+### 退出、多账号切换与重新登录
+- **多账号管理**：在 **设置 → Google Docs → 账号（Accounts）** 标签页可点击 **「添加账号」** 连接多个 Google 账号，点击 **「添加标签」** 标注 `Personal` / `Work`，并可在设置页或 Drive 右上角头像下拉菜单一键秒切当前活跃账号。
+- **双权限模式**：支持 **完整 Drive 访问**（默认，适合完整工作台浏览与管理）与 **最小权限模式（`drive.file`）**（仅限本插件创建或显式授权的文件）。
+- **单账号退出**：移除某一账号时，若仍有其他已登录账号则自动保留/切换至健康账号；移除最后一个账号或执行退出后写入 `.signed-out` 标记，即使重启 Paseo 也保持退出态。
+- 授权被撤销或过期（`invalid_grant`）时，插件仅移除失效账号并优先回落至其他健康账号；全部失效时才回到登录页。
 - 优先级：个人 OAuth > Service Account。
 
 ## 四、Google Drive 文件管理
@@ -104,9 +106,16 @@
 | `Tab` / `Shift+Tab` | Sheets（Web） | 右 / 左移单元格 |
 | `Enter` / `Shift+Enter` | Sheets（Web） | 下 / 上移单元格 |
 
-## 七、设置与 12 个 AI Agent 工具
+## 七、5 标签页配置中心、`@drive` 上下文与 12 个 AI Agent 工具
 
-在 **Paseo 设置 → Plugins → Google Docs** 可配置：界面语言（自动 / 简体中文 / English）、默认文件夹、OAuth 固定端口、API 体检、Agent 工具开关。
+在 **Paseo 设置 → Plugins → Google Docs** 中，配置页采用 5 标签页结构：
+- **概览（Overview）**：插件简介、快捷指令、`/gdocs` 命令、4 大 Google API 体检、界面语言与默认目录。
+- **账号（Accounts）**：透明展示授权域名（`www.googleapis.com`）与 OAuth Scopes、完整 / 最小权限模式切换、多账号列表（添加账号 / 添加标签 / 切换账号 / 单账号退出），以及高级折叠区（OAuth 客户端 JSON、Service Account JSON、固定回环端口）。
+- **工具（Tools (12)）**：总开关、默认视图模式，以及全部 12 个内置 Agent 工具的实时状态徽章（只读内置 / 已允许 / 已阻止）。
+- **权限（Permissions）**：
+  - **已允许的写权限（可随时撤销）**：`新建文件`（默认开启）、`编辑与追加`（默认开启）、`评论批注`（默认开启）、`共享权限管理`（**默认关闭**，需手动开启）。被关闭的分组在服务端实时拦截并返回 `ERR_AGENT_PERMISSION_DENIED` 双语提示。
+  - **插件内置（不可撤销）**：读取任意 Google Drive 文件、评论与版本历史。
+- **上下文提供器（Context Providers (1)）**：原生注册 **`@drive`**，在 Paseo 聊天输入框直接输入 `@drive` 即可实时搜索并挂载云端 Docs / Sheets / Slides / Markdown / PDF 文件作为对话上下文。
 
 开启后，交互式 Agent 自动获得以下工具：
 
@@ -145,5 +154,5 @@
 ## 九、隐私与安全说明
 - Token 与密钥仅以仅本人可读（`0600`）权限保存在本机 `~/.config/google-docs-mcp/`，不会上传或进入 Git 仓库。
 - 插件只与 Google 官方 API 通信，不经过第三方服务器。
-- 请勿将 `oauth-client.json`、`oauth-token.json`、`service-account.json` 分享给他人或提交到代码库。
+- 请勿将 `oauth-client.json`、`oauth-accounts.json`、`oauth-token.json`、`service-account.json` 分享给他人或提交到代码库。
 - 如需撤销授权：在 [Google 账号 → 安全 → 第三方应用访问](https://myaccount.google.com/permissions) 中移除；随后在插件内退出。

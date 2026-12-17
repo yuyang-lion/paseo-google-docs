@@ -1,6 +1,7 @@
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import type { GoogleAccountSummary } from "../shared/rpc";
 import {
   GoogleDriveLogo,
   GoogleNavIcon,
@@ -33,6 +34,10 @@ export function DriveHeader({
   uploadPending,
   signOutPending,
   onSignOut,
+  accounts,
+  activeAccountId,
+  onSwitchAccount,
+  switchingAccountId,
 }: {
   g: GooglePalette;
   t: Strings;
@@ -49,6 +54,10 @@ export function DriveHeader({
   uploadPending?: boolean;
   signOutPending: boolean;
   onSignOut(): void;
+  accounts?: GoogleAccountSummary[];
+  activeAccountId?: string | null;
+  onSwitchAccount?(accountId: string): void;
+  switchingAccountId?: string | null;
 }) {
   const toast = useToast();
   const avatarLetter = useMemo(
@@ -231,6 +240,84 @@ export function DriveHeader({
               </Text>
             </View>
           </View>
+
+          {accounts && accounts.length > 0 ? (
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: g.border,
+                borderBottomWidth: 1,
+                borderBottomColor: g.border,
+                paddingVertical: 6,
+                gap: 2,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: "600",
+                  color: g.textSecondary,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  textTransform: "uppercase",
+                  letterSpacing: 0.4,
+                }}
+              >
+                {t.browserConnectedAccounts}
+              </Text>
+              {accounts.map((account) => {
+                const isActive = account.id === activeAccountId || account.active;
+                const switching = switchingAccountId === account.id;
+                return (
+                  <Pressable
+                    key={account.id}
+                    accessibilityRole="button"
+                    disabled={!onSwitchAccount || switching}
+                    onPress={() => {
+                      if (!isActive && onSwitchAccount) onSwitchAccount(account.id);
+                    }}
+                    style={{
+                      minHeight: 36,
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      backgroundColor: isActive ? g.docsBlueSoft : "transparent",
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 12,
+                          fontWeight: isActive ? "600" : "500",
+                          color: g.textPrimary,
+                        }}
+                      >
+                        {account.email}
+                      </Text>
+                      {account.label ? (
+                        <Text style={{ fontSize: 10.5, color: g.textSecondary }}>
+                          {account.label}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {switching ? (
+                      <Text style={{ fontSize: 10.5, color: g.textSecondary }}>
+                        {t.browserSwitchingAccount}
+                      </Text>
+                    ) : isActive ? (
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: g.docsBlue }}>
+                        ✓
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"

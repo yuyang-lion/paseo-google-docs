@@ -10,6 +10,7 @@ import {
   resumeServiceAccountRpc,
   saveCredentialsRpc,
   signOutRpc,
+  type OAuthScopeMode,
 } from "../shared/rpc";
 import { pluginSettings } from "../shared/settings";
 import { formatServerError } from "./error-i18n";
@@ -85,6 +86,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
             { variant: "success" },
           );
           callbacksRef.current.onAuthenticated?.({ identity: res.identity, via: "oauth" });
+          void invalidateAll();
         } else if (
           res.status === "error" ||
           res.status === "expired" ||
@@ -125,12 +127,14 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
     };
   }, []);
 
-  async function startLoopback(): Promise<{ ok: boolean; error?: string }> {
+  async function startLoopback(
+    scopeMode?: OAuthScopeMode,
+  ): Promise<{ ok: boolean; error?: string }> {
     if (launching) return { ok: false };
     setLoopbackError(null);
     setLaunching(true);
     try {
-      const res = await startLoopbackRpc({});
+      const res = await startLoopbackRpc(scopeMode ? { scopeMode } : {});
       setWaitingSession(res);
       await openExternal(res.authUrl);
       return { ok: true };
@@ -171,6 +175,7 @@ export function useGoogleAuthFlow(callbacks: GoogleAuthFlowCallbacks = {}) {
         { variant: "success" },
       );
       callbacksRef.current.onAuthenticated?.({ identity: res.identity, via: "oauth" });
+      await invalidateAll();
       return true;
     } catch (err) {
       const message = formatServerError(err, tRef.current, tRef.current.authLoopbackIncomplete);

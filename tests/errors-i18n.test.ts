@@ -24,6 +24,7 @@ const SAMPLE_PARAMS = {
   kind: "sheet",
   port: 53682,
   service: "docs",
+  permission: "create",
 };
 
 describe("coded error protocol", () => {
@@ -109,6 +110,32 @@ describe("bilingual rendering for all GDocsErrorCode", () => {
       expect(zhText).not.toContain("[GDOCS_ERR");
       expect(zhText).toMatch(/[\u4e00-\u9fff]/);
       expect(enText).not.toBe(zhText);
+    }
+  });
+
+
+  it("renders v0.1.0 account and agent permission error codes in both languages", () => {
+    const en = getStrings("en");
+    const zh = getStrings("zh-CN");
+    const newCodes: GDocsErrorCode[] = [
+      "ERR_ACCOUNT_NOT_FOUND",
+      "ERR_AGENT_PERMISSION_DENIED",
+    ];
+    for (const code of newCodes) {
+      expect(ALL_CODES).toContain(code);
+      const err = createCodedError(code, SAMPLE_PARAMS);
+      const enText = formatServerError(err, en);
+      const zhText = formatServerError(err, zh);
+      expect(enText).not.toContain("[GDOCS_ERR");
+      expect(zhText).not.toContain("[GDOCS_ERR");
+      expect(enText).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
+      expect(zhText).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
+      expect(zhText).toMatch(/[\u4e00-\u9fff]/);
+      expect(enText).not.toBe(zhText);
+      if (code === "ERR_AGENT_PERMISSION_DENIED") {
+        expect(enText).toContain("create");
+        expect(zhText).toContain("create");
+      }
     }
   });
 
